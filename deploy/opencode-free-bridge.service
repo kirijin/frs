@@ -1,0 +1,17 @@
+[Unit]
+Description=OpenCode Free Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# AUTO_UPDATE=0: the self-updater reverts the pool overlay (opencode-bridge-overlay/)
+# to vanilla upstream within 6 hours. Update deliberately: git pull + overlay + gates.
+Environment=AUTO_UPDATE=0
+ExecStart=%h/.bun/bin/bun %h/.opencode-free-bridge/server.js
+WorkingDirectory=%h/.opencode-free-bridge
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

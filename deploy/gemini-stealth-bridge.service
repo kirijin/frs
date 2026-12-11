@@ -1,0 +1,14 @@
+[Unit]
+Description=gemini-stealth-bridge (Gemini Web satellite lane for redact-proxy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=BRIDGE_HOME=%h/.gemini-stealth-bridge
+ExecStart=%h/.local/bin/gsb --web
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
