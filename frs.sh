@@ -14,6 +14,23 @@ CARRIER_DIR="$HOME/.redact-proxy"
 GSB_DIR="$HOME/.gemini-stealth-bridge"
 BRIDGE_DIR="$HOME/.opencode-free-bridge"
 UNIT_DIR="$HOME/.config/systemd/user"
+ensure_unit_dir() { mkdir -p "$UNIT_DIR"; }
+install_bun() { # bun via github zip + python zipfile — no unzip dependency
+  export PATH="$HOME/.bun/bin:$PATH"
+  have bun && return 0
+  local bv="bun-v1.4.5" arch
+  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=aarch64;; *) arch=x64;; esac
+  local tmp; tmp="$(mktemp -d)"
+  curl -fsSL --retry 3 -o "$tmp/bun.zip" \
+    "https://github.com/oven-sh/bun/releases/download/${bv}/bun-linux-${arch}.zip" \
+    || { fail "bun download failed"; return 1; }
+  python3 -m zipfile -e "$tmp/bun.zip" "$tmp/" \
+    && mkdir -p "$HOME/.bun/bin" \
+    && install -m 755 "$tmp/bun-linux-${arch}/bun" "$HOME/.bun/bin/bun" \
+    && ok "bun installed ($(${HOME}/.bun/bin/bun --version 2>/dev/null))" \
+    || { fail "bun extract failed"; return 1; }
+  rm -rf "$tmp"
+}
 PORT_CARRIER=8130; PORT_OPENCODE=20129; PORT_GSB=20133
 COMPONENTS_ALL="carrier opencode gsb"
 GENERIC_NAMES="user admin administrator system root default tester guest oem"
@@ -128,14 +145,15 @@ install_carrier() {
   cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/smoke.py" 2>/dev/null || {
     mkdir -p "$CARRIER_DIR/scripts"; cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/"; }
   cp "$CACHE/src/stack/test_ordering.py" "$CARRIER_DIR/" 2>/dev/null || true
+  cp "$CACHE/src/stack/agentic-probe.py" "$CACHE/src/stack/aa-fetch.py" "$CARRIER_DIR/" 2>/dev/null || true
   cp "$CACHE/src/stack/templates/"*.json "$CARRIER_DIR/"
   # canonical env must exist before first start (REDACT_DOTENV points at it)
   env_init
   python3 -m py_compile "$CARRIER_DIR/redactproxy.py" && ok "proxy compiles"
   ( cd "$CARRIER_DIR" && python3 test_ordering.py >/dev/null 2>&1 ) \
     && ok "fleet-order regression passes" || fail "ordering regression failed"
+  ensure_unit_dir
   local unit="$UNIT_DIR/redact-proxy.service"
-  mkdir -p "$UNIT_DIR"
   cat > "$unit" <<EOF
 [Unit]
 Description=Free-Redacted Stack carrier (redact-proxy)
@@ -167,13 +185,9 @@ EOF
 # ---------------------------------------------------------------- opencode bridge
 install_opencode() {
   step "opencode-free-bridge (:${PORT_OPENCODE})"
-  if ! have bun; then
-    have unzip || warn "unzip missing — bun.sh installer needs it"
-    curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1 \
-      && ok "bun installed" || { fail "bun install failed"; return; }
-    export PATH="$HOME/.bun/bin:$PATH"
-  fi
+  install_bun
   ok "bun $(bun --version 2>/dev/null)"
+  ensure_unit_dir
   if [ ! -d "$BRIDGE_DIR/.git" ] || [ "${FORCE:-0}" = "1" ]; then
     rm -rf "$BRIDGE_DIR"
     git clone --depth 50 https://github.com/azrinaldi/opencode-free-bridge.git "$BRIDGE_DIR" >/dev/null 2>&1 \
@@ -259,6 +273,7 @@ install_gsb() {
   fi
   local gsbkey; gsbkey="$(grep '^BRIDGE_API_KEY=' "$conf" | cut -d= -f2)"
   env_upsert GSB_API_KEY "$gsbkey"
+  ensure_unit_dir
   local unit="$UNIT_DIR/gemini-stealth-bridge.service"
   cat > "$unit" <<EOF
 [Unit]
@@ -326,7 +341,7 @@ cmd_status() {
     local svc="redact-proxy"
     [ "$comp" = "opencode" ] && svc="opencode-free-bridge"
     [ "$comp" = "gsb" ] && svc="gemini-stealth-bridge"
-    if systemctl --user list-unit-files | grep -q "^${svc}"; then
+    if systemctl --user cat "$svc" >/dev/null 2>&1; then
       local st; st=$(systemctl --user is-active "$svc" 2>/dev/null || echo inactive)
       ok "$comp ($svc): $st"
     else
@@ -380,7 +395,7 @@ EOF
       [ -n "${1:-}" ] || die "usage: frs.sh keys add KEY=VALUE"
       env_upsert "${1%%=*}" "${1#*=}"
       ok "key ${1%%=*} written to canonical env"
-      systemctl --user list-unit-files 2>/dev/null | grep -q "^redact-proxy" && \
+      systemctl --user cat redact-proxy >/dev/null 2>&1 && \
         { systemctl --user restart redact-proxy 2>/dev/null || true; ok "carrier restarted"; }
       ;;
     remove)

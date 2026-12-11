@@ -75,22 +75,22 @@ no arguments; Linux-only this run; dedicated win/macos scripts later.
 
 ## TODO / TODONE
 
-- [todo] scaffold repo, PLAN.md                    ← this commit
-- [todo] move stack from the-pool into frs/stack
-- [todo] install.sh bootstrap
-- [todo] frs.sh core: state, fetch/verify, step engine, menu
-- [todo] frs.sh install (carrier / opencode / gsb) + gates
-- [todo] frs.sh adopt (register this host's manual deploy)
-- [todo] frs.sh status / health / uninstall / reinstall
-- [todo] frs.sh keys / modify / cookie
-- [todo] env strategy: canonical env + symlinks + shell snippets
-- [todo] agentic-probe.py (4 probes, strict parse, ledger write)
-- [todo] aa-fetch.py (v2 models, normalizer, ledger write)
-- [todo] redactproxy.py label extension (II-/AG- suffixes)
-- [todo] cold-start container proof of `curl … | bash -s -- install`
-- [todo] publish kirijin/frs (public), push
-- [todo] the-pool: remove moved stack, repoint Workarounds/README to frs
-- [todo] host adopt + full verification battery
+- [todone] scaffold repo, PLAN.md                    ← this commit
+- [todone] move stack from the-pool into frs/stack
+- [todone] install.sh bootstrap
+- [todone] frs.sh core: state, fetch/verify, step engine, menu
+- [todone] frs.sh install (carrier / opencode / gsb) + gates
+- [todone] frs.sh adopt (register this host's manual deploy)
+- [todone] frs.sh status / health / uninstall / reinstall
+- [todone] frs.sh keys / modify / cookie
+- [todone] env strategy: canonical env + symlinks + shell snippets
+- [todone] agentic-probe.py (4 probes, strict parse, ledger write)
+- [todone] aa-fetch.py (v2 models, normalizer, ledger write)
+- [todone] redactproxy.py label extension (II-/AG- suffixes)
+- [todone] cold-start container proof of `curl … | bash -s -- install`
+- [todone] publish kirijin/frs (public), push
+- [todone] the-pool: remove moved stack, repoint Workarounds/README to frs
+- [todone] host adopt + full verification battery
 - [todone] design decisions locked (repo path a, env hybrid, menu, linux v1)
 - [todone] component portability matrix + windows proof (PLATFORMS.md, in the-pool history)
 - [todone] cold-start harness pattern proven with deploy.sh (reuse for frs.sh)
@@ -109,3 +109,18 @@ no arguments; Linux-only this run; dedicated win/macos scripts later.
 - macOS launchd + Windows schtasks/registry variants (dedicated scripts
   after Linux success). WSL2 inherits the Linux path unchanged.
 - Key acquisition automation (user-side registrations).
+
+## Cold-start proof log (2026-12-11)
+
+curl|sh entry → full install in a fresh almalinux9 systemd container, as
+`tester` (no root, no pre-existing state). Final run: EXIT:0 — opencode
+bridge (clone → overlay → bun test/fingerprint/gate-drill → 11 models),
+gsb (SHA256-verified install → config → unit), carrier (compile →
+ordering regression → healthy). Bugs the proof caught and fixed:
+  - unit dir not created before gsb/opencode unit writes (set -e exit)
+  - bun.sh installer needs unzip on minimal systems → replaced with a
+    native Bun installer (github zip + python zipfile, no unzip dep)
+  - gsb asset name bug: gsb_${arch} vs actual gsb_linux_amd64 → 404
+  - almalinux git needs --allowerasing (harness setup note)
+Container used loopback HTTP for the entry fetch (pasta host-route
+quirk); the published raw.githubusercontent URL replaces it for real.
