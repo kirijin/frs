@@ -1,0 +1,178 @@
+{
+  "_doc": "Composite 'free-redact' provider catalog. One model id -> one upstream route + upstream model id (aliasing allowed). Picker AND failover order are ALPHABETICAL ((supplementary?, model id, provider name)) — file order here is irrelevant. key_env values may be exact env names or globs (*GROQ*API_KEY) resolved against ~/.hermes/.env — Hermes-generated custom-provider names carry per-install hex ids.",
+  "models": [
+    {
+      "id": "glm-5.3-flash",
+      "route": "freeinf",
+      "upstream_model": "glm-5.3-flash"
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "route": "freeinf",
+      "upstream_model": "deepseek-v4-flash"
+    },
+    {
+      "id": "qwen3.6-35b",
+      "route": "freeinf",
+      "upstream_model": "qwen3.6-35b"
+    },
+    {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "route": "openrouter",
+      "upstream_model": "nvidia/nemotron-3-ultra-550b-a55b:free"
+    },
+    {
+      "id": "nvidia/nemotron-3.5-lightning:free",
+      "route": "kilocode",
+      "upstream_model": "nvidia/nemotron-3.5-lightning:free"
+    },
+    {
+      "id": "nvidia/nemotron-3.5-super-vl:free",
+      "route": "kilocode",
+      "upstream_model": "nvidia/nemotron-3.5-super-vl:free"
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "route": "opencode",
+      "upstream_model": "mimo-v2.6-flash-free"
+    },
+    {
+      "id": "beam-free",
+      "route": "opencode",
+      "upstream_model": "beam-free"
+    },
+    {
+      "id": "openai-large",
+      "route": "pollinations",
+      "upstream_model": "openai-large",
+      "context_length": 131072
+    },
+    {
+      "id": "qwen7b",
+      "route": "freeai",
+      "upstream_model": "qwen7b"
+    },
+    {
+      "id": "deepseek-r1",
+      "route": "freeai",
+      "upstream_model": "deepseek-r1"
+    },
+    {
+      "id": "cf-llama-33-70b",
+      "route": "cfai",
+      "upstream_model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    },
+    {
+      "id": "alibaba/qwen-3-30b",
+      "route": "vercel",
+      "upstream_model": "alibaba/qwen-3-30b"
+    },
+    {
+      "id": "meta/muse-ember-1.1",
+      "route": "vercel",
+      "upstream_model": "meta/muse-ember-1.1"
+    },
+    {
+      "id": "nvidia/nemotron-3.5-lightning-free",
+      "route": "vercel",
+      "upstream_model": "nvidia/nemotron-3.5-lightning-free"
+    },
+    {
+      "id": "reflection/beam-contributor",
+      "route": "vercel",
+      "upstream_model": "reflection/beam-contributor"
+    },
+    {
+      "id": "subquadratic/subq-savant-1.4",
+      "route": "vercel",
+      "upstream_model": "subquadratic/subq-savant-1.4"
+    }
+  ],
+  "key_env": {
+    "freeinf": "HERMES_PROVIDER_FREEINFERENCE_*_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "kilocode": "KILOCODE_API_KEY",
+    "opencode": "OPENCODE_FREE_BRIDGE_KEY",
+    "pollinations": "POLLINATIONS_API_KEY",
+    "groq": "*GROQ*OPENAI*API_KEY",
+    "poe": "*POE*API_KEY",
+    "gemini": "GOOGLE_API_KEY",
+    "cerebras": "CEREBRAS_API_KEY",
+    "freeai": "FREE_AI_API_KEY",
+    "cfai": "CF_WORKERS_API_TOKEN",
+    "vercel": "AI_GATEWAY_API_KEY",
+    "inception": "INCEPTION_API_KEY",
+    "gemini-web": "GSB_API_KEY",
+    "cohere": "*COHERE*API_KEY"
+  },
+  "discover_routes": [
+    "freeinf",
+    "openrouter",
+    "kilocode",
+    "opencode",
+    "groq",
+    "gemini",
+    "cerebras",
+    "inception",
+    "gemini-web"
+  ],
+  "supplementary": {
+    "_doc": "Utility class (ASR/TTS/embeddings/safety-guard): sorted last in /v1/models, after every chat model. ids = exact match, patterns = substring match.",
+    "ids": [],
+    "patterns": [
+      "whisper",
+      "prompt-guard",
+      "bge-",
+      "orpheus",
+      "transcribe",
+      "nano-banana",
+      "robotics",
+      "decision"
+    ]
+  },
+  "discover_filter": {
+    "openrouter": ":free",
+    "kilocode": ":free",
+    "gemini": {
+      "contains": "gemini",
+      "strip_prefix": "models/",
+      "exclude": [
+        "tts",
+        "embedding",
+        "imagen",
+        "veo",
+        "image",
+        "native-audio",
+        "live",
+        "nano-banana",
+        "transcribe",
+        "decision",
+        "pro",
+        "4-",
+        "omni",
+        "computer-use",
+        "argon",
+        "robotics-er-2-streaming"
+      ]
+    },
+    "gemini-web": {
+      "contains": "gemini",
+      "strip_prefix": "models/",
+      "exclude": [
+        "flash",
+        "tts",
+        "embedding",
+        "imagen",
+        "veo",
+        "image",
+        "native-audio",
+        "live",
+        "transcribe",
+        "computer-use",
+        "robotics",
+        "decision",
+        "argon"
+      ]
+    }
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "_doc": "Redaction rules for redactproxy. exact: literal tokens (word-boundary, case-insensitive optional). shapes: regex -> replacement, applied in order (more specific first). Runtime facts (home path, hostname, whoami, kernel, distro, interface IPs, git identity) are computed per machine at startup and always redacted. Deterministic: same input -> same output. exact = per-machine identity facts (your name/handle/email) — add them in your LOCAL rules.json, never commit them: the pool template ships empty. redactproxy.py runtime_rules() additionally scrubs the host's git identity (user.name/user.email) dynamically.",
+  "exact": {},
+  "shapes": [
+    {
+      "name": "url_creds",
+      "re": "\\b([a-z][a-z0-9+.-]*://)[^/\\s:@]+:[^@\\s]+@",
+      "sub": "\\1[REDACTED]@"
+    },
+    {
+      "name": "url_session_params",
+      "re": "(?i)([?&](?:sid|session|session[_-]?id|token|auth|api[_-]?key|access[_-]?token|password|key))=([^&\\s]{4,})",
+      "sub": "\\1=[REDACTED]"
+    },
+    {
+      "name": "json_secret",
+      "re": "(?i)(\"(?:api[_-]?key|apikey|secret|token|password|passwd|auth)\"\\s*:\\s*\")[^\"]{6,}\"",
+      "sub": "\\1[REDACTED]\""
+    },
+    {
+      "name": "email",
+      "re": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+      "ph": "[EMAIL]"
+    },
+    {
+      "name": "jwt",
+      "re": "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+      "ph": "[JWT]"
+    },
+    {
+      "name": "openai_key",
+      "re": "sk-[A-Za-z0-9_-]{16,}",
+      "ph": "sk-[REDACTED]"
+    },
+    {
+      "name": "freeinf_key",
+      "re": "hyi-[A-Za-z0-9_-]{6,}",
+      "ph": "hyi-[REDACTED]"
+    },
+    {
+      "name": "github_token",
+      "re": "gh[pousr]_[A-Za-z0-9]{20,}",
+      "ph": "gh_[REDACTED]"
+    },
+    {
+      "name": "google_key",
+      "re": "AIza[A-Za-z0-9_-]{20,}",
+      "ph": "AIza[REDACTED]"
+    },
+    {
+      "name": "aws_key",
+      "re": "AKIA[A-Z0-9]{12,}",
+      "ph": "AKIA[REDACTED]"
+    },
+    {
+      "name": "slack_token",
+      "re": "xox[bpars]-[A-Za-z0-9-]{10,}",
+      "ph": "xox[REDACTED]"
+    },
+    {
+      "name": "nas_jwt",
+      "re": "nas_jwt:[A-Za-z0-9]+",
+      "ph": "nas_jwt:[REDACTED]"
+    },
+    {
+      "name": "ssh_pubkey",
+      "re": "(ssh-(rsa|ed25519)|ecdsa-sha2-nistp[0-9]+) AAAA[A-Za-z0-9+/=]{40,}",
+      "ph": "[SSH-KEY]"
+    },
+    {
+      "name": "long_token",
+      "re": "\\b[A-Za-z0-9_-]{40,}\\b",
+      "ph": "[TOKEN]"
+    },
+    {
+      "name": "env_value",
+      "re": "([A-Z][A-Z0-9_]{3,}=)\\S{9,}",
+      "sub": "\\1[REDACTED]"
+    },
+    {
+      "name": "private_key_block",
+      "re": "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+      "ph": "-----BEGIN PRIVATE KEY [REDACTED]-----"
+    },
+    {
+      "name": "uuid",
+      "re": "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b",
+      "ph": "[UUID]"
+    },
+    {
+      "name": "ipv4_private",
+      "re": "\\b(?:10(?:\\.\\d{1,3}){3}|192\\.168(?:\\.\\d{1,3}){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2})\\b",
+      "ph": "[IP]"
+    },
+    {
+      "name": "mac",
+      "re": "\\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\\b",
+      "ph": "[MAC]"
+    },
+    {
+      "name": "tme_handle",
+      "re": "t\\.me/[A-Za-z0-9_]{4,}",
+      "ph": "t.me/[REDACTED]"
+    },
+    {
+      "name": "e164_phone",
+      "re": "\\+\\d{10,15}\\b",
+      "ph": "[PHONE]"
+    },
+    {
+      "name": "phone_ru_local",
+      "re": "\\b8[- ]?9\\d{2}[- ]?\\d{3}[- ]?\\d{2}[- ]?\\d{2}\\b",
+      "ph": "[PHONE]"
+    },
+    {
+      "name": "card_spaced",
+      "re": "\\b\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}\\b",
+      "ph": "[CARD]"
+    },
+    {
+      "name": "ru_id_contextual",
+      "re": "(?iu)\\b(инн|кпп|снилс|паспорт|полис\\s?омс)\\b[ :№]*\\d[\\d\\s-]{4,}\\d",
+      "sub": "\\1 [REDACTED]"
+    },
+    {
+      "name": "dob_contextual",
+      "re": "(?iu)\\b(дата рождения|д\\.р\\.|born|date of birth|dob)\\b[ :]*[\\d.\\-/]{8,}",
+      "sub": "\\1 [REDACTED]"
+    },
+    {
+      "name": "address_ru_house",
+      "re": "(?iu)\\b((?:ул|улица|просп|проспект|пер|переулок|ш|шоссе|б-р|бульвар)\\.?\\s+[A-Za-zА-ЯЁа-яё-]+(?:\\s+[A-Za-zА-ЯЁа-яё-]+)?)\\s*,?\\s*(?:д\\.?|дом)\\s*\\d+\\S*",
+      "sub": "\\1 [HOUSE]"
+    },
+    {
+      "name": "plate_ru",
+      "re": "\\b[АВЕКМНОРСТУХABEKMHOPCTYXавекмнорстухabekmhopctyx]\\d{3}[АВЕКМНОРСТУХABEKMHOPCTYXавекмнорстухabekmhopctyx]{2}\\d{2,3}\\b",
+      "ph": "[PLATE]"
+    }
+  ]
+}

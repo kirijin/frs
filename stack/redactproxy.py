@@ -1,0 +1,786 @@
+#!/usr/bin/env python3
+"""redactproxy.py — local redaction proxy for cloud LLM egress.
+
+One service, many upstreams. Sits between an OpenAI-compatible client and
+any provider; every outbound JSON body is scrubbed of known identity
+tokens, credential shapes and machine facts before it leaves the box.
+
+Composite provider mode (the reason this exists):
+  - catalog.json  — ordered model table: model id -> route + upstream id.
+    GET /v1/models serves the union in priority order (context_length
+    included — without it Hermes auto-resets sessions on unknown models).
+    Ids render as "<id> [<route>]" — chat routing strips the tag before
+    lookup; utility models (supplementary class) sort last.
+  - Chat POSTs route by model id; the proxy rewrites the model, attaches
+    the per-upstream key (from ~/.hermes/.env, name or glob), and on
+    failover-status errors hops the chain: same-model alternates first,
+    then priority-order models on other routes. 400/422 never fail over
+    (payload bugs). Exhausted chain = visible 502.
+  - Health thread probes every route (REDACT_HEALTH_INTERVAL); results in
+    HEALTH and at GET /__health; unhealthy lanes skipped while alternates
+    exist, retried after REDACT_UNHEALTHY_RETRY seconds.
+  - Discovery thread merges new model ids from catalog discover_routes
+    (per-route substring/exclude filters) into discovered.json every
+    REDACT_DISCOVER_INTERVAL; entries expire after REDACT_DISCOVER_TTL.
+    Upstream-served context_length/context_window is captured per model
+    and refreshed every pass (catalog pins always win), plus normalized
+    lane metadata (output caps, modalities, tool support, reasoning,
+    moderation flags) via _norm_model.
+
+Redaction contract (by construction, not detection):
+  - exact tokens (rules.json + runtime identity facts) -> stable placeholders
+  - shape regexes -> [REDACTED-*]
+  - runtime facts: home path, whoami, hostname/FQDN, kernel, distro,
+    own interface IPs, git identity — computed per machine at startup
+  - deterministic: same input -> same output, so upstream prefix caching works
+
+Everything else (semantics) passes untouched. That is the scope; content-class
+routing stays a human decision at model-selection time.
+
+Audit: one JSONL line per ATTEMPT — ts, route+path, attempt index, rule hit
+counts, request sha256 (of the scrubbed body actually sent), response status.
+Never the content itself.
+
+Env:
+  REDACT_UPSTREAM            default upstream (no /prefix path)
+  REDACT_LISTEN              default 127.0.0.1:8130
+  REDACT_RULES / REDACT_CATALOG / REDACT_ROUTES / REDACT_DOTENV
+  REDACT_AUDIT / REDACT_DISCOVERED
+  REDACT_HEALTH_INTERVAL     default 60
+  REDACT_DISCOVER_INTERVAL   default 1800
+  REDACT_DISCOVER_TTL        default 604800 (7 days)
+  REDACT_UNHEALTHY_RETRY     default 15 (seconds before a dead lane is retried)
+  REDACT_CHAIN_DEADLINE      default 360 (max seconds for one client request)
+  REDACT_DEFAULT_CTX         default 262144 (context served for unknown models)
+"""
+
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import platform
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+UPSTREAM = os.environ.get("REDACT_UPSTREAM", "https://freeinference.org").rstrip("/")
+LISTEN = os.environ.get("REDACT_LISTEN", "127.0.0.1:8130")
+RULES_PATH = Path(os.environ.get("REDACT_RULES", HERE / "rules.json"))
+AUDIT_PATH = Path(os.environ.get("REDACT_AUDIT", HERE / "redact_audit.jsonl"))
+ROUTES_PATH = Path(os.environ.get("REDACT_ROUTES", HERE / "routes.json"))
+CATALOG_PATH = Path(os.environ.get("REDACT_CATALOG", HERE / "catalog.json"))
+DOTENV_PATH = Path(os.environ.get("REDACT_DOTENV", Path.home() / ".hermes/.env"))
+
+HOP_HEADERS = {
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailers", "transfer-encoding", "upgrade", "host",
+    "content-length", "accept-encoding",
+}
+
+# Ollama-style probe paths local clients poll against the proxy (H3):
+# answered locally with 404, never forwarded upstream.
+OLLAMA_PROBES = ("/api/tags", "/api/v1/models", "/api/version", "/api/ps",
+                 "/version", "/props", "/v1/props")
+
+
+def load_rules():
+    with open(RULES_PATH, encoding="utf-8") as f:
+        raw = json.load(f)
+    exact = [(re.compile(r"\b" + re.escape(k) + r"\b", re.IGNORECASE if v.get("ci") else 0), k, v["ph"])
+             for k, v in raw.get("exact", {}).items()]
+    shapes = [(re.compile(s["re"]), s.get("sub") or s.get("ph"), s["name"])
+              for s in raw.get("shapes", [])]
+    return exact, shapes
+
+
+def runtime_rules():
+    """Machine identity facts computed at startup: whoami, home, hostname/FQDN,
+    kernel release + version, distro id/version/pretty name. These join the
+    exact rules, so $whoami/$uname/$lsb_release-style strings get scrubbed
+    wherever they appear in tool output — on any machine, no hardcoded names."""
+    import getpass
+    vals = []
+    # Generic account names must NOT become scrub patterns: on a box whose
+    # username is "user" (or admin/system/tester), the identity rule would
+    # rewrite every OpenAI "role":"user" in every request and 400 the fleet.
+    # Distinctive names (pavel, lxxpro) are the useful case; generic ones are
+    # skipped as false-positive factories.
+    generic_names = {"user", "admin", "administrator", "system", "root",
+                     "default", "tester", "guest", "oem"}
+    user = os.environ.get("USER") or getpass.getuser()
+    if user and user.lower() not in generic_names:
+        vals.append((user, "[USER]"))
+    fqdn = socket.getfqdn()
+    if fqdn and len(fqdn) > 3 and fqdn.lower() not in {"localhost", "localhost.localdomain"}:
+        vals.append((fqdn, "[HOST]"))
+    try:
+        rel = platform.release()
+        # Windows release() is "11"/"10": a bare ordinal would rewrite every
+        # standalone number in every body. Real kernel releases carry dots.
+        if rel and len(rel) >= 3 and "." in rel:
+            vals.append((rel, "[KERNEL]"))
+        ver = platform.version()
+        if ver and ver != rel:
+            vals.append((ver, "[KERNEL]"))
+    except Exception:
+        pass
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            k, _, v = line.partition("=")
+            v = v.strip().strip('"')
+            if k == "PRETTY_NAME" and v:
+                vals.append((v, "[DISTRO]"))
+            elif k == "ID" and v:
+                vals.append((v, "[DISTRO_ID]"))
+            elif k == "VERSION_ID" and v:
+                vals.append((v, "[DISTRO_VER]"))
+    except OSError:
+        pass
+    # interface IPs of this host (resolved from hostname): v4 + v6, skip loopback
+    try:
+        for info in socket.getaddrinfo(HOSTNAME, None):
+            ip = info[4][0]
+            if ip and not ip.startswith(("127.", "::1")) and len(ip) > 2:
+                vals.append((ip, "[IP]"))
+    except socket.gaierror:
+        pass
+    # global git identity (the leak class found in the 2026-12-09 audit)
+    try:
+        import subprocess
+        for arg, ph in (("user.name", "[NAME]"), ("user.email", "[EMAIL]")):
+            r = subprocess.run(["git", "config", "--global", arg],
+                               capture_output=True, text=True, timeout=3)
+            v = r.stdout.strip()
+            if v and len(v) > 2 and v.lower() not in generic_names:
+                vals.append((v, ph))
+    except Exception:
+        pass
+    # dedup by value (getaddrinfo returns each address per family/flags)
+    seen, uniq = set(), []
+    for v, ph in vals:
+        if isinstance(v, str) and len(v) > 2 and v not in seen:
+            seen.add(v)
+            uniq.append((v, ph))
+    return [(re.compile(r"(?<!\w)" + re.escape(v) + r"(?!\w)"), v, ph)
+            for v, ph in uniq]
+
+
+def load_dotenv():
+    env = {}
+    if DOTENV_PATH.exists():
+        for line in DOTENV_PATH.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, _, v = line.partition("=")
+                env.setdefault(k.strip(), v.strip())
+    return env
+
+
+_ENVVAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _expand_env(text, dotenv):
+    """Route targets may reference install-specific values: ${NAME}/$NAME
+    resolves from os.environ, then the dotenv file — machine-specific ids
+    (account ids etc.) stay out of the tracked config; the template carries
+    the reference, the install carries the value. Unknown names stay literal
+    with one startup warning: the proxy never fails to serve because one
+    route cannot resolve."""
+    missing = []
+
+    def sub(m):
+        name = m.group(1) or m.group(2)
+        v = os.environ.get(name)
+        if v is None:
+            v = dotenv.get(name)
+        if not v:
+            missing.append(name)
+            return m.group(0)
+        return v
+
+    out = _ENVVAR_RE.sub(sub, text)
+    if missing:
+        print(f"redactproxy: route vars unset ({', '.join(sorted(set(missing)))}) "
+              f"— looked in os.environ and {DOTENV_PATH}; affected requests "
+              f"will fail upstream", flush=True)
+    return out
+
+
+def load_routes():
+    """path-prefix -> upstream origin (+base path). Default route: '' -> REDACT_UPSTREAM.
+    Targets may use ${VAR}/$VAR for install-specific segments (see _expand_env)."""
+    routes = {"": UPSTREAM}
+    if ROUTES_PATH.exists():
+        with open(ROUTES_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        dotenv = load_dotenv()
+        for prefix, target in raw.items():
+            if prefix.startswith("_"):
+                continue  # doc keys are not routes
+            target = _expand_env(target, dotenv).rstrip("/")
+            routes[prefix.rstrip("/")] = target   # prefix form: /freeinf
+            routes[prefix.lstrip("/")] = target   # name form:  freeinf (catalog refs)
+    return routes
+
+
+ROUTES = load_routes()
+EXACT, SHAPES = load_rules()
+HOME = os.path.expanduser("~")
+HOSTNAME = socket.gethostname()
+EXACT += runtime_rules()   # machine identity facts: whoami/uname/lsb_release-class
+
+
+def load_catalog():
+    """Ordered model table: id -> (route, upstream_model). Plus discover config.
+
+    key_env values may be exact env names or glob patterns (`*GROQ*API_KEY`)
+    resolved against the dotenv — provider-derived names like
+    HERMES_CUSTOM_API_GROQ_COM_<hex>_API_KEY differ per install."""
+    if not CATALOG_PATH.exists():
+        # 7-tuple to match the unpack at module level (B1: a 5-tuple here
+        # crashed startup with ValueError instead of serving an empty catalog)
+        return {}, {}, [], {}, {}, set(), []
+    with open(CATALOG_PATH, encoding="utf-8") as f:
+        cat = json.load(f)
+    dotenv = load_dotenv()
+    models, keys = {}, {}
+    for entry in cat.get("models", []):
+        models[entry["id"]] = (entry["route"], entry.get("upstream_model") or entry["id"])
+    for route, env_name in cat.get("key_env", {}).items():
+        keys[route] = dotenv.get(resolve_key_env(env_name, dotenv), "")
+    ctx = {entry["id"]: entry["context_length"] for entry in cat.get("models", [])
+           if entry.get("context_length")}
+    supp = cat.get("supplementary", {})
+    return (models, keys, list(cat.get("discover_routes", [])),
+            dict(cat.get("discover_filter", {})), ctx,
+            set(supp.get("ids", [])), list(supp.get("patterns", [])))
+
+
+def resolve_key_env(env_name, dotenv):
+    """Exact env name wins; otherwise fnmatch pattern (`*POE*API_KEY`).
+    Deterministic: first match in sorted key order."""
+    import fnmatch
+    if env_name in dotenv:
+        return env_name
+    if any(c in env_name for c in "*?["):
+        for k in sorted(dotenv):
+            if fnmatch.fnmatch(k, env_name):
+                return k
+    return env_name
+
+
+(CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER,
+ CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS) = load_catalog()
+DEFAULT_CTX = int(os.environ.get("REDACT_DEFAULT_CTX", "262144"))
+
+
+def is_supplementary(mid):
+    """Utility class (ASR/TTS/embeddings/safety-guard): sorts last in /v1/models."""
+    return mid in SUPP_IDS or any(p in mid for p in SUPP_PATTERNS)
+
+
+def _model_ctx(m):
+    """First positive integer among upstream context fields; None if absent."""
+    for f in ("context_length", "context_window", "max_context_length"):
+        v = m.get(f)
+        if isinstance(v, int) and v > 0:
+            return v
+    return None
+
+
+def _norm_model(m):
+    """Normalized discovery record from an upstream model object.
+    Per-lane field-name differences map here; absent facts -> key omitted.
+    tools is stored as a verdict ONLY when the lane serves a features or
+    parameters list (its absence there is evidence, not silence)."""
+    out = {}
+    ctx = _model_ctx(m)
+    if ctx:
+        out["ctx"] = ctx
+    for f in ("max_completion_tokens", "max_output_tokens", "max_output_length"):
+        v = m.get(f)
+        if isinstance(v, int) and v > 0:
+            out["max_out"] = v
+            break
+    tp = m.get("top_provider")
+    if isinstance(tp, dict):
+        if not out.get("max_out") and isinstance(tp.get("max_completion_tokens"), int) \
+                and tp["max_completion_tokens"] > 0:
+            out["max_out"] = tp["max_completion_tokens"]
+        if isinstance(tp.get("is_moderated"), bool):
+            out["moderated"] = tp["is_moderated"]
+    arch = m.get("architecture")
+    mod_in = m.get("input_modalities")
+    mod_out = m.get("output_modalities")
+    if not isinstance(mod_in, list) and isinstance(arch, dict):
+        mod_in = arch.get("input_modalities")
+    if not isinstance(mod_out, list) and isinstance(arch, dict):
+        mod_out = arch.get("output_modalities")
+    if mod_in:
+        out["modality_in"] = mod_in
+    if mod_out:
+        out["modality_out"] = mod_out
+    feats = m.get("supported_features")
+    params = m.get("supported_parameters")
+    if isinstance(feats, list) and feats:
+        out["tools"] = "tools" in feats
+    elif isinstance(params, list) and params:
+        out["tools"] = "tools" in params
+    r = m.get("reasoning")
+    if isinstance(r, dict) and isinstance(r.get("supported_efforts"), list) and r["supported_efforts"]:
+        out["reasoning"] = r["supported_efforts"]
+    if isinstance(m.get("mayTrainOnYourPrompts"), bool):
+        out["trains"] = m["mayTrainOnYourPrompts"]
+    if m.get("isFree") is True:
+        out["free"] = True
+    return out
+
+
+def _chain_skip(mid, attempt, req_has_tools, chain_len):
+    """Skip reason for a failover candidate, or None. Only fallback
+    attempts (attempt > 1) are filtered — the user's pinned primary is
+    always tried. Requires a known-False tools verdict and a remaining
+    candidate; never skips into a guaranteed 502."""
+    if attempt <= 1 or not req_has_tools:
+        return None
+    if mid is None or chain_len <= attempt:
+        return None
+    entry = DISCOVERED.get(mid)
+    if isinstance(entry, dict) and entry.get("tools") is False:
+        return "no_tools"
+    return None
+
+HEALTH = {}       # route -> bool (last probe result)
+DISCOVERED = {}   # auto-populated model id -> route (lower priority than catalog)
+DISCOVER_PATH = Path(os.environ.get("REDACT_DISCOVERED", HERE / "discovered.json"))
+HEALTH_INTERVAL = int(os.environ.get("REDACT_HEALTH_INTERVAL", "60"))
+DISCOVER_INTERVAL = int(os.environ.get("REDACT_DISCOVER_INTERVAL", "1800"))
+DISCOVER_TTL = int(os.environ.get("REDACT_DISCOVER_TTL", "604800"))
+UNHEALTHY_RETRY = int(os.environ.get("REDACT_UNHEALTHY_RETRY", "15"))
+CHAIN_DEADLINE = int(os.environ.get("REDACT_CHAIN_DEADLINE", "360"))
+FAILOVER_STATUSES = {401, 403, 408, 413, 429, 500, 502, 503, 504}
+
+
+def save_discovered():
+    """Persist, pruning expired entries (Q6: the stale catalog no longer
+    grows monotonically — anything older than DISCOVER_TTL is dropped)."""
+    now = time.time()
+    fresh = {}
+    for mid, entry in DISCOVERED.items():
+        ts = entry.get("ts", now) if isinstance(entry, dict) else now
+        if now - ts <= DISCOVER_TTL:
+            fresh[mid] = entry
+    DISCOVERED.clear()
+    DISCOVERED.update(fresh)
+    with open(DISCOVER_PATH, "w", encoding="utf-8") as f:
+        json.dump(DISCOVERED, f, indent=1)
+
+
+def load_discovered():
+    """Load auto-populated models; drop entries older than DISCOVER_TTL.
+    Accepts the legacy {id: route} form (treated as fresh) and the current
+    {id: {route, ts}} form."""
+    if not DISCOVER_PATH.exists():
+        return
+    with open(DISCOVER_PATH, encoding="utf-8") as f:
+        raw = json.load(f)
+    now = time.time()
+    for mid, entry in raw.items():
+        route, ts = (entry, now) if isinstance(entry, str) else (entry.get("route"), entry.get("ts", now))
+        if route in ROUTES and now - ts <= DISCOVER_TTL:
+            DISCOVERED[mid] = entry if isinstance(entry, dict) else {"route": route, "ts": now}
+            CATALOG_MODELS.setdefault(mid, (route, mid))
+
+
+def _probe_route(name):
+    try:
+        req = urllib.request.Request(ROUTES[name].rstrip("/") + "/v1/models")
+        # freeinf 403s the default python-urllib User-Agent — always send one
+        req.add_header("User-Agent", "redactproxy-health/1.0")
+        key = ROUTE_KEYS.get(name, "")
+        if key:
+            req.add_header("Authorization", "Bearer " + key)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _lane_up(lane):
+    """True unless the lane is known-dead and the mark is fresh
+    (UNHEALTHY_RETRY seconds). Missing entry = assumed up; a stale False
+    retries the lane instead of stranding it."""
+    entry = HEALTH.get(lane)
+    if entry is None:
+        return True
+    ok, ts = entry
+    if ok:
+        return True
+    return (time.monotonic() - ts) > UNHEALTHY_RETRY
+
+
+def health_loop():
+    while True:
+        names = set()
+        for mid, (route, _) in list(CATALOG_MODELS.items()):  # snapshot (Q2)
+            names.add(route)
+        for prefix in ROUTES:
+            if prefix.startswith("/"):
+                names.add(prefix.lstrip("/"))
+        for name in names:
+            if name in ROUTES:
+                HEALTH[name] = (_probe_route(name), time.monotonic())
+        time.sleep(HEALTH_INTERVAL)
+
+
+def discovery_loop():
+    """Auto-discover & populate: merge new model ids from discover_routes.
+
+    Per-route filter (DISCOVER_FILTER: route -> substring, e.g. ':free')
+    keeps paid tiers out of aggregated catalogs like openrouter's."""
+    while True:
+        for route in DISCOVER_ROUTES:
+            now = time.time()
+            try:
+                req = urllib.request.Request(ROUTES[route].rstrip("/") + "/v1/models")
+                key = ROUTE_KEYS.get(route, "")
+                if key:
+                    req.add_header("Authorization", "Bearer " + key)
+                # groq-class WAFs 403 the default python-urllib UA — always send one
+                req.add_header("User-Agent", "redactproxy-discovery/1.0")
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    data = json.loads(r.read()).get("data", [])
+                want = DISCOVER_FILTER.get(route)
+                if isinstance(want, dict):
+                    contains = want.get("contains")
+                    strip_prefix = want.get("strip_prefix", "")
+                    exclude = want.get("exclude", [])
+                else:
+                    contains, strip_prefix, exclude = want, "", []
+                seen = False
+                for m in data:
+                    mid = (m.get("id") or "").strip()
+                    if not mid:
+                        continue
+                    if strip_prefix and mid.startswith(strip_prefix):
+                        mid = mid[len(strip_prefix):]
+                    if contains and contains not in mid:
+                        continue
+                    if any(x in mid for x in exclude):
+                        continue
+                    seen = True
+                    norm = _norm_model(m)
+                    entry = DISCOVERED.get(mid)
+                    if entry is None:
+                        DISCOVERED[mid] = {"route": route, "ts": now, **norm}
+                        if mid not in CATALOG_MODELS:
+                            CATALOG_MODELS[mid] = (route, mid)
+                    elif isinstance(entry, dict) and entry.get("route") == route:
+                        entry["ts"] = now  # sighting refreshes the 7d TTL
+                        for k, v in norm.items():
+                            if entry.get(k) != v:
+                                entry[k] = v
+                if seen:
+                    save_discovered()
+            except Exception as e:
+                # discovery is best-effort; never break serving — but say why
+                # (Q1: a silent except deletes the feature with no trace)
+                print(f"redactproxy: discovery pass failed on {route}: {e}",
+                      flush=True)
+        time.sleep(DISCOVER_INTERVAL)
+
+
+def _fmt_ctx(n):
+    """Short human context size: 131072 -> '131K', 1048576 -> '1M', 4194304 -> '4.2M'."""
+    if n >= 1_000_000:
+        s = f"{n / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return s + "M"
+    return f"{round(n / 1_000)}K"
+
+
+def union_models_response():
+    """OpenAI-style /v1/models body: curated catalog, then discovery merges.
+    Order: supplementary last, then model id, then provider (alphabetical) —
+    this is BOTH the picker order and the failover-chain order. context_length:
+    catalog pin > upstream-served (discovery capture) > DEFAULT_CTX. Display id
+    carries the lane tag "[route]" plus the REPORTED context in short form —
+    DEFAULT_CTX is served in the field but never shown in the label, since it
+    is a fallback, not a reported number."""
+    rows = []
+    for mid, (route, um) in list(CATALOG_MODELS.items()):  # snapshot (Q2)
+        entry = DISCOVERED.get(mid)
+        if not isinstance(entry, dict):
+            entry = {}
+        ctx = CATALOG_CTX.get(mid) or entry.get("ctx") or DEFAULT_CTX
+        reported = CATALOG_CTX.get(mid) or entry.get("ctx")
+        rows.append((is_supplementary(mid), mid, route, ctx, entry, reported))
+    rows.sort(key=lambda r: (r[0], r[1].lower(), r[2].lower()))
+    data = []
+    for supp, mid, route, ctx, entry, reported in rows:
+        label = f"{mid} [{route}]"
+        if reported:
+            label += f" {_fmt_ctx(reported)}"
+        ii, ag = entry.get("aa_ii"), entry.get("agentic")
+        if ii is not None:
+            label += f" II-{ii}"
+        if ag is not None:
+            label += f" AG-{ag}"
+        row = {"id": label, "object": "model", "owned_by": route,
+               "context_length": ctx}
+        if entry.get("max_out"):
+            row["max_completion_tokens"] = entry["max_out"]
+        if entry.get("modality_in"):
+            row["input_modalities"] = entry["modality_in"]
+        if entry.get("modality_out"):
+            row["output_modalities"] = entry["modality_out"]
+        if entry.get("tools") is not None:
+            row["tools"] = entry["tools"]
+        if entry.get("reasoning"):
+            row["reasoning_efforts"] = entry["reasoning"]
+        if entry.get("moderated") is not None:
+            row["is_moderated"] = entry["moderated"]
+        if entry.get("trains") is not None:
+            row["may_train_on_prompts"] = entry["trains"]
+        data.append(row)
+    return json.dumps({"object": "list", "data": data}).encode()
+
+
+def resolve_upstream(path):
+    """('/openrouter/v1/models') -> ('https://openrouter.ai/api', '/v1/models', 'openrouter').
+    Longest prefix wins; no prefix -> default upstream, path unchanged."""
+    best, rest, name = UPSTREAM, path, "default"
+    for prefix in sorted(ROUTES, key=len, reverse=True):
+        if prefix and (path == prefix or path.startswith(prefix + "/")):
+            best, rest, name = ROUTES[prefix], path[len(prefix):] or "/", prefix.lstrip("/")
+            break
+    return best, rest, name
+
+
+def redact_text(text, hits):
+    if not text:
+        return text
+    # runtime facts first (portable: computed per machine, never stored)
+    if HOME and HOME in text:
+        text = text.replace(HOME, "~")
+        hits["home_path"] = hits.get("home_path", 0) + 1
+    if HOSTNAME and len(HOSTNAME) > 3 and HOSTNAME in text:
+        text = text.replace(HOSTNAME, "[HOST]")
+        hits["hostname"] = hits.get("hostname", 0) + 1
+    for rx, original, ph in EXACT:
+        n = len(rx.findall(text))
+        if n:
+            text = rx.sub(ph, text)
+            hits["exact:" + original] = hits.get("exact:" + original, 0) + n
+    for rx, sub, name in SHAPES:
+        text, n = rx.subn(sub, text)
+        if n:
+            hits["shape:" + name] = hits.get("shape:" + name, 0) + n
+    return text
+
+
+def redact_json(obj, hits):
+    """Walk any JSON structure; redact every string value."""
+    if isinstance(obj, dict):
+        return {k: redact_json(v, hits) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact_json(v, hits) for v in obj]
+    if isinstance(obj, str):
+        return redact_text(obj, hits)
+    return obj
+
+
+_AUDIT_LOCK = threading.Lock()
+
+
+def audit(upstream_path, hits, req_len, status, body=b"", attempt=1):
+    """One JSONL line per ATTEMPT: ts, route+path, attempt index, rule hit
+    counts, sha256 of the scrubbed body actually sent, response status.
+    Never the content itself. Rotation + write under one lock (B3)."""
+    try:
+        with _AUDIT_LOCK:
+            if AUDIT_PATH.exists() and AUDIT_PATH.stat().st_size > 512 * 1024:
+                AUDIT_PATH.replace(AUDIT_PATH.with_suffix(".old.jsonl"))
+            rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                   "upstream": upstream_path, "attempt": attempt, "hits": hits,
+                   "req_bytes": req_len, "status": status,
+                   "body_sha256": hashlib.sha256(body).hexdigest()}
+            with open(AUDIT_PATH, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass  # audit is best-effort; never break the request
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # silence default stderr logging
+        pass
+
+    def _forward(self, method):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        path = self.path
+        hits = {}
+        if "?" in path:
+            # Q3: query strings would otherwise reach the upstream unredacted
+            # (redaction ran only on the JSON body)
+            qbase, _, query = path.partition("?")
+            path = qbase + "?" + redact_text(query, hits)
+        upstream_base, rest, route_name = resolve_upstream(path)
+        # composite catalog: serve the union model list ourselves
+        if method == "GET" and path.rstrip("/") in ("/v1/models", "/models"):
+            payload = union_models_response()
+            self._relay(200, payload, {"Content-Type": "application/json"})
+            audit(path, {"catalog": len(CATALOG_MODELS)}, 0, 200)
+            return
+        if method == "GET" and path.rstrip("/") == "/__health":
+            payload = json.dumps({"routes": {k: v[0] for k, v in HEALTH.items()},
+                                  "discovered_models": len(DISCOVERED),
+                                  "catalog_models": len(CATALOG_MODELS)}).encode()
+            self._relay(200, payload, {"Content-Type": "application/json"})
+            return
+        if method == "GET" and path.partition("?")[0].rstrip("/") in OLLAMA_PROBES:
+            # H3: local clients polling Ollama-style endpoints — answer locally
+            # instead of burning an upstream round-trip per path (was 367
+            # forwarded 404s in ~12h)
+            msg = json.dumps({"error": {"message":
+                    "redactproxy: Ollama-style probe path not served",
+                    "type": "redactproxy_not_found"}}).encode()
+            self._relay(404, msg, {"Content-Type": "application/json"})
+            audit(path, {"short_circuit": path.partition("?")[0]}, 0, 404)
+            return
+        # composite catalog mode: route by model id, rewrite model, attach upstream key
+        obj = None
+        if body and (self.headers.get("Content-Type", "").startswith("application/json")):
+            try:
+                obj = json.loads(body)
+            except (ValueError, UnicodeDecodeError):
+                obj = None
+        if obj is not None:
+            obj = redact_json(obj, hits)   # redact once, in place
+            if isinstance(obj.get("model"), str) and " [" in obj["model"]:
+                # display tag "[route]" served in /v1/models — strip for lookup
+                obj["model"] = obj["model"].split(" [", 1)[0]
+            body = json.dumps(obj).encode()
+        # failover chain: primary model, then same-model alternates, then
+        # priority-order catalog models on other routes. 400/422 never fail
+        # over (payload bugs); 401/403/429/5xx/network do.
+        chain = []
+        if isinstance(obj, dict) and obj.get("model") in CATALOG_MODELS:
+            mid = obj["model"]
+            route, um = CATALOG_MODELS[mid]
+            chain.append((mid, route, um))
+            for m2, (r2, u2) in sorted(CATALOG_MODELS.items(),
+                                       key=lambda kv: (is_supplementary(kv[0]),
+                                                       kv[0].lower(),
+                                                       kv[1][0].lower())):  # snapshot + fleet order (Q2)
+                if m2 != mid and u2 == um and r2 != route:
+                    chain.append((m2, r2, u2))          # same model, other lane
+            for m2, (r2, u2) in sorted(CATALOG_MODELS.items(),
+                                       key=lambda kv: (is_supplementary(kv[0]),
+                                                       kv[0].lower(),
+                                                       kv[1][0].lower())):  # snapshot + fleet order (Q2)
+                if m2 != mid and (m2, r2, u2) not in chain and r2 != route:
+                    chain.append((m2, r2, u2))          # next priority models
+            chain = chain[:3]
+            hits["catalog_route"] = hits.get("catalog_route", 0) + 1
+        if not chain:
+            chain = [(None, upstream_base, None)]
+        deadline = time.monotonic() + CHAIN_DEADLINE
+        last_status, last_err = None, None
+        req_has_tools = bool(isinstance(obj, dict) and obj.get("tools"))
+        for attempt, (mid, route, um) in enumerate(chain, 1):
+            if attempt > 1 and (not _lane_up(route) or time.monotonic() > deadline):
+                audit(f"{route}{rest}", {"skipped": "dead_lane_or_deadline"},
+                      0, 0, b"", attempt)
+                continue  # skip known-dead lane / deadline hit while alternatives exist
+            skip = _chain_skip(mid, attempt, req_has_tools, len(chain))
+            if skip:
+                audit(f"{route}{rest}", {"skipped": skip}, 0, 0, b"", attempt)
+                continue
+            send_obj = dict(obj) if (isinstance(obj, dict) and mid) else None
+            if send_obj is not None and um:
+                send_obj["model"] = um
+            b2 = json.dumps(send_obj).encode() if send_obj is not None else body
+            base = ROUTES.get(route, route)  # name -> target; URLs pass through
+            url = base.rstrip("/") + rest
+            req = urllib.request.Request(url, data=b2 or None, method=method)
+            for k, v in self.headers.items():
+                if k.lower() in HOP_HEADERS:
+                    continue
+                if k.lower() == "authorization" and mid and ROUTE_KEYS.get(route, ""):
+                    v = "Bearer " + ROUTE_KEYS[route]
+                req.add_header(k, v)
+            try:
+                with urllib.request.urlopen(req, timeout=300) as resp:
+                    payload = resp.read()
+                    status = resp.status
+                    self._relay(status, payload, dict(resp.headers))
+                    audit(route + rest, hits, len(b2), status, b2, attempt)
+                    last_status, last_err = status, None
+                    break
+            except urllib.error.HTTPError as e:
+                audit(route + rest, hits, len(b2), e.code, b2, attempt)
+                if e.code not in FAILOVER_STATUSES:
+                    self._relay(e.code, e.read(), dict(e.headers))
+                    return
+                last_status, last_err = e.code, str(e)
+                continue  # fail over
+            except Exception as e:
+                audit(route + rest, hits, len(b2), 502, b2, attempt)
+                last_status, last_err = 502, str(e)
+                if mid:
+                    HEALTH[route] = (False, time.monotonic())
+                continue  # fail over on network errors
+        else:
+            msg = json.dumps({"error": {"message":
+                    f"redactproxy: all {len(chain)} failover lanes exhausted "
+                    f"(last: {last_status} {last_err})",
+                    "type": "redactproxy_upstream_error"}}).encode()
+            self._relay(502, msg, {"Content-Type": "application/json"})
+            audit(route_name + rest, hits, len(body), 502, body)
+
+    def _relay(self, status, payload, headers):
+        self.send_response(status)
+        for k, v in headers.items():
+            if k.lower() in HOP_HEADERS or k.lower() == "content-encoding":
+                continue
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_POST(self):
+        self._forward("POST")
+
+    def do_GET(self):
+        self._forward("GET")
+
+    def do_DELETE(self):
+        self._forward("DELETE")
+
+
+def main():
+    host, _, port = LISTEN.rpartition(":")
+    load_discovered()
+    threading.Thread(target=health_loop, daemon=True).start()
+    if DISCOVER_ROUTES:
+        threading.Thread(target=discovery_loop, daemon=True).start()
+    srv = ThreadingHTTPServer((host or "127.0.0.1", int(port)), Handler)
+    print(f"redactproxy: {LISTEN} -> {UPSTREAM} "
+          f"({len(EXACT)} exact rules, {len(SHAPES)} shapes, "
+          f"{len(CATALOG_MODELS)} models, discover={DISCOVER_ROUTES})", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,17 @@
+{
+  "_doc": "Path prefix -> upstream origin. Requests to http://127.0.0.1:8130/<prefix>/... are forwarded to <upstream>/<rest>. No prefix = default (REDACT_UPSTREAM env). Same redaction rules apply to every route. Targets may reference install-specific values as ${VAR} or $VAR — resolved from the environment, then ~/.hermes/.env; unset names stay literal with a startup warning. Keep machine-specific ids (account ids etc.) in .env, never inline here.",
+  "/freeinf": "https://freeinference.org",
+  "/openrouter": "https://openrouter.ai/api",
+  "/kilocode": "https://api.kilo.ai/api/gateway",
+  "/opencode": "http://127.0.0.1:20129",
+  "/pollinations": "https://text.pollinations.ai/openai",
+  "/groq": "https://api.groq.com/openai",
+  "/gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+  "/cerebras": "https://api.cerebras.ai",
+  "/freeai": "https://api.free.ai",
+  "/cfai": "https://api.cloudflare.com/client/v4/accounts/${CFAI_ID}/ai",
+  "/vercel": "https://ai-gateway.vercel.sh",
+  "/inception": "https://api.inceptionlabs.ai",
+  "/ollama": "https://ollama.com",
+  "/gemini-web": "http://127.0.0.1:20133"
+}
