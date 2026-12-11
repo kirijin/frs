@@ -87,7 +87,7 @@ no arguments; Linux-only this run; dedicated win/macos scripts later.
 - [todone] agentic-probe.py (4 probes, strict parse, ledger write)
 - [todone] aa-fetch.py (v2 models, normalizer, ledger write)
 - [todone] redactproxy.py label extension (II-/AG- suffixes)
-- [todone] cold-start container proof of `curl … | bash -s -- install`
+- [todone] cold-start container proof of `curl … | bash -s -- install` (EXIT:0, 2026-12-11)
 - [todone] publish kirijin/frs (public), push
 - [todone] the-pool: remove moved stack, repoint Workarounds/README to frs
 - [todone] host adopt + full verification battery
@@ -124,3 +124,22 @@ ordering regression → healthy). Bugs the proof caught and fixed:
   - almalinux git needs --allowerasing (harness setup note)
 Container used loopback HTTP for the entry fetch (pasta host-route
 quirk); the published raw.githubusercontent URL replaces it for real.
+
+## Close-out log (2026-12-11, resumed session)
+
+- frs repo created public ([NAME]/frs), main pushed; raw install.sh/frs.sh
+  verified 200. Cold-start fixes committed (native bun installer,
+  ensure_unit_dir, gsb asset name, probe-script staging, status via
+  `systemctl cat`).
+- deploy/ brought from the-pool into frs (deploy.sh, DEPLOYMENT,
+  PLATFORMS, coldstart proof, win scripts, satellite units).
+- the-pool: stack removed (33 files), allowlist dropped, Workarounds
+  repointed to frs; manifest regenerated; closure 0 dangling; pushed
+  d30eba1.
+- Host adopt: state.json = carrier+opencode+gsb; env canonical at
+  ~/.config/frs/env with hermes symlink; health 11 PASS / 0 FAIL /
+  2 SKIP (opencode keyless by design, pollinations no key).
+- Known limits (by design, not bugs): II absent — AA v2 models list now
+  Pro-gated (403 measured live); AG live (deepseek-v4-flash AG-100).
+  omp.sh short link still points at can1357/oh-my-pi — own domain needed
+  for the 9-char URL; raw.githubusercontent URL works today.

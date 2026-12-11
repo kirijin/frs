@@ -21,7 +21,9 @@ import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-CATALOG = (HERE / ".." / "templates" / "catalog.json").resolve()
+_cands = [HERE / "catalog.json", HERE / ".." / "catalog.json",
+           HERE / ".." / "templates" / "catalog.json"]
+CATALOG = next((c.resolve() for c in _cands if c.exists()), _cands[0].resolve())
 ENV_PATH = pathlib.Path(os.environ.get("REDACT_DOTENV", pathlib.Path.home() / ".hermes/.env"))
 BODY = {"messages": [{"role": "user", "content": "Reply with exactly: OK"}],
         "max_tokens": 400}
