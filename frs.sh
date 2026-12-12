@@ -512,6 +512,67 @@ EOF
   done
 }
 
+cookie_lane_healthy() { # accounts>=1 AND models>=1 on the gsb daemon
+  local h; h="$(curl -s --max-time 5 "http://127.0.0.1:${PORT_GSB}/health" 2>/dev/null)"
+  [ -n "$h" ] || return 1
+  python3 - "$h" <<'PYEOF'
+import json, sys
+d = json.loads(sys.argv[1])
+sys.exit(0 if d.get("accounts", 0) >= 1 and d.get("models", 0) >= 1 else 1)
+PYEOF
+}
+
+find_cookie_source() { # sets CK_SOURCE/CK_KIND: newest export JSON, else browser DBs
+  CK_SOURCE=""; CK_KIND=""
+  local f
+  while IFS= read -r f; do
+    if python3 - "$f" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+if isinstance(data, list) and data:
+    g = [e for e in data if isinstance(e, dict)
+         and e.get("name") and e.get("value")
+         and "google" in str(e.get("domain", ""))]
+    if g:
+        print(len(g))
+        sys.exit(0)
+sys.exit(1)
+PYEOF
+      then CK_SOURCE="$f"; CK_KIND="json export"; return; fi
+  done < <(find "$HOME/Downloads" -maxdepth 1 -name '*.json' -type f -printf '%T@\t%p\n' 2>/dev/null | sort -rn | cut -f2-)
+  while IFS= read -r f; do
+    CK_SOURCE="$f"; CK_KIND="browser db"; return
+  done < <( { find "$HOME/.config/chromium" "$HOME/.config/google-chrome" -mindepth 2 -maxdepth 2 -name Cookies -type f -printf '%T@\t%p\n' 2>/dev/null; \
+              find "$HOME/.mozilla/firefox" -mindepth 2 -maxdepth 2 -name cookies.sqlite -type f -printf '%T@\t%p\n' 2>/dev/null; } \
+            | sort -rn | cut -f2- )
+}
+
+cookie_import_verified() { # $1=source $2=kind — backup, import, restart, probe, rollback
+  local prev=0
+  [ -f "$GSB_DIR/accounts/acc1.json" ] && { cp -a "$GSB_DIR/accounts/acc1.json" "$GSB_DIR/accounts/acc1.json.prev"; prev=1; }
+  if [ "$2" = "json export" ]; then
+    gsb --import-cookie acc1 --cookie-file "$1" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed — file kept"; }
+  else
+    gsb --import-chrome acc1 --cookie-db "$1" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed (encrypted DB? App-Bound Chrome cannot be read — use the extension export)"; }
+  fi
+  systemctl --user cat gemini-stealth-bridge >/dev/null 2>&1 && \
+    { systemctl --user restart gemini-stealth-bridge 2>/dev/null || true; sleep 3; ok "gsb daemon restarted (account loaded)"; }
+  if ! gsb --probe >/dev/null 2>&1; then
+    fail "imported session failed verification — previous account restored; source kept"
+    rm -f "$GSB_DIR/accounts/acc1.json"
+    [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"
+    systemctl --user restart gemini-stealth-bridge 2>/dev/null || true
+    return 1
+  fi
+  rm -f "$GSB_DIR/accounts/acc1.json.prev"
+  gsb --probe 2>&1 | tail -3
+  [ "$2" = "json export" ] && { rm -f -- "$1"; ok "source file deleted (live credential)"; }
+  return 0
+}
+
 cmd_cookie() {
   # The gemini-web lane needs a signed-in Google session ("cookie").
   # gsb stores it as accounts/acc1.json. Four ways to get there:
@@ -523,10 +584,10 @@ cmd_cookie() {
   #   --capture  renewal: reuse the signed-in capture profile via CDP
   #              (gsb-capture); needs gsb-capture-setup done once.
   #   --renew    the full chain: probe -> capture -> login.
-  local mode="${1:---help}"
+  local mode="${1:---auto}"
   have gsb || die "gsb not installed — run: frs install --components gsb"
   case "$mode" in
-    --help|help|"")
+    --help|help|guide)
       cat <<'EOF'
 == cookie: give the gemini-web lane a Google session
 
@@ -589,61 +650,33 @@ EOF
         *) rm -f -- "$f" && ok "cookie file deleted (live credential — do not keep it around)" ;;
       esac
       ;;
-    --auto)
-      # Semi-automatic: the only manual act is clicking Export in the
-      # cookie extension. Discovery: newest cookie-export JSON in
-      # ~/Downloads (Cookie-Editor shape with google domains), then
-      # local browser cookie DBs. The live account is backed up and
-      # restored if the imported session fails verification.
-      local cand="" ckind="" f
-      # newest-first, shellcheck-safe (find -printf, not ls parsing)
-      while IFS= read -r f; do
-        if python3 - "$f" <<'PYEOF' 2>/dev/null
-import json, sys
-try:
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-if isinstance(data, list) and data:
-    g = [e for e in data if isinstance(e, dict)
-         and e.get("name") and e.get("value")
-         and "google" in str(e.get("domain", ""))]
-    if g:
-        print(len(g))
-        sys.exit(0)
-sys.exit(1)
-PYEOF
-        then cand="$f"; ckind="json export"; break; fi
-      done < <(find "$HOME/Downloads" -maxdepth 1 -name '*.json' -type f -printf '%T@\t%p\n' 2>/dev/null | sort -rn | cut -f2-)
-      if [ -z "$cand" ]; then
-        while IFS= read -r f; do
-          cand="$f"; ckind="browser db"; break
-        done < <( { find "$HOME/.config/chromium" "$HOME/.config/google-chrome" -mindepth 2 -maxdepth 2 -name Cookies -type f -printf '%T@\t%p\n' 2>/dev/null; \
-                    find "$HOME/.mozilla/firefox" -mindepth 2 -maxdepth 2 -name cookies.sqlite -type f -printf '%T@\t%p\n' 2>/dev/null; } \
-                  | sort -rn | cut -f2- )
-      fi
-      [ -n "$cand" ] || die "no cookie source found — click Export (Cookie-Editor) and save to ~/Downloads, then re-run: frs cookie --auto"
-      say "found: $cand ($ckind)"
-      local prev=0
-      [ -f "$GSB_DIR/accounts/acc1.json" ] && { cp -a "$GSB_DIR/accounts/acc1.json" "$GSB_DIR/accounts/acc1.json.prev"; prev=1; }
-      if [ "$ckind" = "json export" ]; then
-        gsb --import-cookie acc1 --cookie-file "$cand" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed — file kept"; }
-      else
-        gsb --import-chrome acc1 --cookie-db "$cand" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed (encrypted DB? App-Bound Chrome cannot be read — use the extension export)"; }
-      fi
-      systemctl --user cat gemini-stealth-bridge >/dev/null 2>&1 && \
-        { systemctl --user restart gemini-stealth-bridge 2>/dev/null || true; sleep 3; ok "gsb daemon restarted (account loaded)"; }
-      if ! gsb --probe >/dev/null 2>&1; then
-        fail "imported session failed verification — previous account restored; source kept"
-        rm -f "$GSB_DIR/accounts/acc1.json"
-        [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"
-        systemctl --user restart gemini-stealth-bridge 2>/dev/null || true
+    --auto|"")
+      # bare `frs cookie` = the automatic ladder, least manual effort first:
+      # lane healthy? -> capture-profile CDP -> Downloads export -> browser
+      # DBs -> gsb-renew chain -> guide. Each step only runs if the previous
+      # could not fix the lane.
+      if cookie_lane_healthy; then
+        ok "gemini-web lane already working — nothing to do (quota: frs health)"
         return
       fi
-      rm -f "$GSB_DIR/accounts/acc1.json.prev"
-      gsb --probe 2>&1 | tail -3
-      [ "$ckind" = "json export" ] && { rm -f -- "$cand"; ok "source file deleted (live credential)"; }
-      ok "done — lane check: frs health"
+      say "gemini-web lane needs a session — trying the automatic ladder:"
+      if [ -d "$HOME/.config/frs/capture-profile" ]; then
+        say "  [1/4] capture-profile renewal (CDP, no sign-in needed)..."
+        gsb-capture >/dev/null 2>&1 && { gsb --probe 2>&1 | tail -2; ok "renewed via capture profile"; return; }
+        say "  ${C_DIM}capture profile not signed in — skipping${C_X}"
+      fi
+      find_cookie_source
+      if [ -n "$CK_SOURCE" ]; then
+        say "  [2/4] found $CK_KIND: $CK_SOURCE"
+        cookie_import_verified "$CK_SOURCE" "$CK_KIND" && { ok "session imported"; return; }
+      else
+        say "  [2/4] ${C_DIM}no cookie export in ~/Downloads, no readable browser DB${C_X}"
+      fi
+      say "  [3/4] gsb-renew chain (probe -> capture -> login)..."
+      gsb-renew 2>&1 | tail -4
+      cookie_lane_healthy && { ok "lane fixed by the renew chain"; return; }
+      say "  [4/4] automation exhausted — manual paths:"
+      sed -n '/Pick ONE/,/DBSC disabled so sessions are renewable)/p' <(bash "$0" cookie --help) | head -20
       ;;
     --capture)
       say "renewing via the capture profile (CDP, DBSC disabled)..."
