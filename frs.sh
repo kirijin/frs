@@ -526,6 +526,10 @@ EOF
       [ -f "$f" ] || die "cookie file not found: $f"
       say "importing session from $f into accounts/acc1 ..."
       gsb --import-cookie acc1 --cookie-file "$f" || die "import failed — file kept for retry"
+      # the daemon loads accounts at start — a fresh import is invisible
+      # to the running lane until it restarts
+      systemctl --user cat gemini-stealth-bridge >/dev/null 2>&1 && \
+        { systemctl --user restart gemini-stealth-bridge 2>/dev/null || true; sleep 3; ok "gsb daemon restarted (account loaded)"; }
       gsb --probe 2>&1 | tail -3
       case "${3:-}" in
         --keep) ok "cookie file KEPT (--keep)" ;;

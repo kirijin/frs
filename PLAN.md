@@ -443,3 +443,15 @@ give it." Root cause: bare `frs cookie` silently launched gsb --login
   non-interactive shells (ssh cmd, cron) lack ~/.local/bin on PATH.
   Fixed: frs.sh self-extends PATH (~/.local/bin + ~/.bun/bin) at
   startup. Verified on both VMs: `frs cookie` shows the guide.
+
+## gemini-web lane live (2026-12-12)
+
+Owner ran `frs cookie --import` with a real Google session export:
+acc1 (avel.ronin@gmail.com) imported, gsb daemon restarted (accounts
+load at start — --import now restarts the daemon itself, found by
+this flow), probe: 1 model (gemini-adapts-to-your-needs, Auto),
+quota 12060/12096 both pools. Carrier discovery picked the lane:
+`gemini-adapts-to-your-needs [gemini-web] 1M` — 69 models total.
+End-to-end smoke through the scrubbing carrier: PASS (2.8s).
+Host smoke: 11 PASS / 0 FAIL / 2 SKIP. ALL LANES GREEN — the stack
+is fully operational for the first time on this host.
