@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # frs.sh — Free-Redacted Stack installer & manager (Linux / systemd).
-# Entry:  curl -fsSL https://frs.cache-node.online | sh   (full stack; args passthrough)
+# Entry:  curl -fsSL https://frs.cache-node.online | sh   (interactive menu; args passthrough)
 # All state in ~/.config/frs/state.json; canonical keys in ~/.config/frs/.env.
 set -Eeuo pipefail
 
@@ -852,7 +852,10 @@ menu() {
     local ch; read -r ch </dev/tty 2>/dev/null || { say "(no tty — use: frs.sh <command>)"; exit 0; }
     case "$ch" in
       1) cmd_info ;;
-      2) read -r -p "components [carrier,opencode,gsb]: " c </dev/tty; cmd_install --components "${c:-carrier,opencode,gsb}" ;;
+      2) read -r -p "components [carrier,opencode,gsb]: " c </dev/tty
+         read -r -p "agents to integrate [none]: " a </dev/tty
+         if [ -n "$a" ]; then cmd_install --components "${c:-carrier,opencode,gsb}" --agents "$a"
+         else cmd_install --components "${c:-carrier,opencode,gsb}"; fi ;;
       3) cmd_status ;;
       4) cmd_modify ;;
       5) cmd_health ;;

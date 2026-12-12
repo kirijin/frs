@@ -33,9 +33,10 @@ facts kept home.
 
 ## Install
 
-    curl -fsSL https://frs.cache-node.online | sh          # full stack (carrier+opencode+gsb)
-    # long form (same result, args passthrough):
-    curl -fsSL https://frs.cache-node.online | sh -s -- install --components carrier,opencode,gsb
+    curl -fsSL https://frs.cache-node.online | sh          # interactive menu
+    # menu > install: prompts for components (enter = full stack) and agents
+    # non-interactive: pipe args through, e.g.
+    #   curl -fsSL https://frs.cache-node.online | sh -s -- install --components carrier,opencode,gsb
     # raw fallback if the short domain is down:
     curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
 
