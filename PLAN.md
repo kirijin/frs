@@ -283,3 +283,31 @@ Fresh-eyes re-audit + closed the open mutation-testing item.
 - Patterns captured into session-core §D: pipefail+glob `ls` exit-2
   aborts; SIGPIPE from `| grep|head` half-executes the script under
   test (bit twice this session).
+
+## Final failure-mode audit round (2026-12-12, 9983e30 base)
+
+Scenario matrix: command x degraded environment x runtime failure,
+each imagined outcome verified against code or probed live.
+
+- B5 [Required] linger gap: frs.sh never enabled/checked linger —
+  fresh-SSH box: install succeeds, first logout stops the user
+  manager, ALL services die. Fixed: check + enable-linger attempt +
+  warn (mirrors deploy.sh). Host demo: "linger already enabled".
+- Q11 install lock: concurrent frs.sh raced rm -rf/clone/unit writes.
+  Fixed: flock on ~/.config/frs/.install.lock (wait 120s then die
+  with message; no flock -> warn). Demo: holder sleeps 8s, second run
+  queued (wall 7s), acquired on release, completed rc=0.
+- Q12 satellite units had two drifting definition sites (deploy/ used
+  portable %h + richer comments; install heredocs wrote $HOME
+  literals). Fixed: install stages from deploy/ files; heredocs
+  removed. Demo: restage -> diff deploy/ vs installed = IDENTICAL
+  both satellites; 3/3 units active, 68 models, AG-100 intact.
+- Verified handled (no fix): curl|sh via POSIX sh (install.sh execs
+  bash), no-tty menu (exits with hint), foreign port listeners,
+  gsb download/checksum failures, dead network per component, hermes
+  .env wholesale rewrite (status detects), ledger write on full disk
+  (discovery catches), clock backwards (TTL prune), stale AA key,
+  catalog id drift (smoke contract), bun TLS drift, later gsb login.
+- Residual risks (open, by direction): client headers other than
+  Authorization pass through (loopback mitigates); REF=main mutable
+  (FRS_REF opts out); test_ordering REDSRC tests the installed copy.

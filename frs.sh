@@ -253,24 +253,9 @@ install_opencode() {
     && ok "TLS fingerprint matches baseline" || fail "TLS fingerprint drift — upgrade Bun >= 1.4"
   ( cd "$BRIDGE_DIR" && timeout 300 bun gate-drill.js >/dev/null 2>&1 ) \
     && ok "gate-drill passed" || warn "gate-drill failed/skipped (live network)"
-  local unit="$UNIT_DIR/opencode-free-bridge.service"
-  cat > "$unit" <<EOF
-[Unit]
-Description=OpenCode Free Bridge
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-Environment=AUTO_UPDATE=0
-ExecStart=$HOME/.bun/bin/bun $BRIDGE_DIR/server.js
-WorkingDirectory=$BRIDGE_DIR
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-EOF
+  # Q12: stage the unit from the repo (single source of truth, portable %h)
+  cp "$CACHE/src/deploy/opencode-free-bridge.service" "$UNIT_DIR/opencode-free-bridge.service" \
+    && ok "unit staged from deploy/ (AUTO_UPDATE=0)"
   systemctl --user daemon-reload
   systemctl --user enable --now opencode-free-bridge >/dev/null 2>&1 || true
   sleep 3
@@ -316,23 +301,8 @@ install_gsb() {
   local gsbkey; gsbkey="$(grep '^BRIDGE_API_KEY=' "$conf" | cut -d= -f2)"
   env_upsert GSB_API_KEY "$gsbkey"
   ensure_unit_dir
-  local unit="$UNIT_DIR/gemini-stealth-bridge.service"
-  cat > "$unit" <<EOF
-[Unit]
-Description=gemini-stealth-bridge (Gemini Web satellite lane)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-Environment=BRIDGE_HOME=$GSB_DIR
-ExecStart=$bin --web
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-EOF
+  cp "$CACHE/src/deploy/gemini-stealth-bridge.service" "$UNIT_DIR/gemini-stealth-bridge.service" \
+    && ok "unit staged from deploy/ (portable %h)"
   systemctl --user daemon-reload
   systemctl --user enable --now gemini-stealth-bridge >/dev/null 2>&1 || true
   sleep 3
@@ -562,8 +532,22 @@ cmd_install() {
   case " ${comps[*]} " in *"opencode"*|*"gsb"*) grep -q carrier <<< "${comps[*]}" || comps+=("carrier");; esac
   step "install plan: ${comps[*]}${agents:+ | agents: ${agents[*]}}"
   [ "$DRY_RUN" = "1" ] && { say "  DRY  nothing executed"; exit 0; }
+  mkdir -p "$FRS_HOME"
+  if have flock; then   # Q11: serialize mutating runs (double curl|sh races rm -rf/clone)
+    exec 200>"$FRS_HOME/.install.lock"
+    flock -w 120 200 || die "another frs.sh holds the install lock — wait for it or kill it"
+  else
+    warn "flock unavailable — concurrent frs.sh runs are not serialized"
+  fi
   fetch_stack
   env_init
+  # B5: user units stop at logout without linger — the fresh-SSH-box trap
+  if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != "yes" ]; then
+    loginctl enable-linger 2>/dev/null && ok "linger enabled (units survive logout/reboot)" \
+      || warn "could not enable linger — units stop at logout; run: loginctl enable-linger"
+  else
+    ok "linger already enabled"
+  fi
   local c
   for c in opencode gsb carrier; do
     grep -q "$c" <<< "${comps[*]}" || continue
