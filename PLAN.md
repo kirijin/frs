@@ -171,3 +171,14 @@ quirk); the published raw.githubusercontent URL replaces it for real.
   serves 0 models pending `frs.sh cookie` / `gsb --login acc1` — user
   action (browser + Google sign-in).
 - status: key count now counts real KEY= lines (was non-blank lines).
+
+## Shellcheck round (2026-12-12, mark-dawn convention adopted)
+
+`shellcheck -S warning frs.sh install.sh` now clean. It caught real bugs:
+  - install: `comps` was a string then `comps+=(carrier)` — satellite
+    installs wrote a duplicate `carrier` into state.json (arrays now);
+  - adopt: `'$comps'` in state_set / ok-message expanded first element
+    only (`${comps[*]}` now) — state.json could claim just ["carrier"];
+  - dead vars removed (COMPONENTS_ALL, GENERIC_NAMES, unused --yes).
+Batteries: bash -n + shellcheck -S warning on both scripts; adopt
+re-run live — state ["carrier","opencode","gsb"], message complete.

@@ -32,8 +32,6 @@ install_bun() { # bun via github zip + python zipfile — no unzip dependency
   rm -rf "$tmp"
 }
 PORT_CARRIER=8130; PORT_OPENCODE=20129; PORT_GSB=20133
-COMPONENTS_ALL="carrier opencode gsb"
-GENERIC_NAMES="user admin administrator system root default tester guest oem"
 
 say()  { printf '%s\n' "$*"; }
 ok()   { printf '  OK  %s\n' "$*"; }
@@ -43,7 +41,7 @@ die()  { fail "$*"; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-DRY_RUN=0; YES=0; FAILURES=0
+DRY_RUN=0; FAILURES=0
 if [ "${1:-}" = "--dry-run" ]; then DRY_RUN=1; shift; fi
 dry() { if [ "$DRY_RUN" = "1" ]; then say "  DRY  $*"; else "$@"; fi; }
 
@@ -471,12 +469,11 @@ cmd_cookie() {
 }
 
 cmd_install() {
-  local comps="carrier" agents=""
+  local comps=(carrier) agents=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --components) IFS=',' read -ra comps <<< "$2"; shift 2;;
       --agents) IFS=',' read -ra agents <<< "$2"; shift 2;;
-      --yes) YES=1; shift;;
       *) die "unknown install option: $1" ;;
     esac
   done
@@ -495,7 +492,7 @@ cmd_install() {
       gsb) install_gsb ;;
     esac
   done
-  [ -n "$agents" ] && env_agents "${agents[@]}"
+  [ "${#agents[@]}" -gt 0 ] && env_agents "${agents[@]}"
   state_set '["components"]' "$(python3 -c "import json;print(json.dumps('${comps[*]}'.split()))")"
   state_set '["agents"]' "$(python3 -c "import json;print(json.dumps('${agents[*]}'.split()))")" 2>/dev/null || true
   state_set '["ref"]' "\"$REF\""
@@ -536,12 +533,12 @@ cmd_reinstall() {
 cmd_adopt() {
   step "adopt existing deployment"
   env_init
-  local comps=""
-  [ -f "$CARRIER_DIR/redactproxy.py" ] && comps="carrier"
-  [ -d "$BRIDGE_DIR/.git" ] && comps="$comps opencode"
-  [ -f "$GSB_DIR/config.env" ] && comps="$comps gsb"
-  state_set '["components"]' "$(python3 -c "import json;print(json.dumps('$comps'.split()))")"
-  ok "registered: ${comps:-NOTHING}"
+  local comps=()
+  [ -f "$CARRIER_DIR/redactproxy.py" ] && comps+=("carrier")
+  [ -d "$BRIDGE_DIR/.git" ] && comps+=("opencode")
+  [ -f "$GSB_DIR/config.env" ] && comps+=("gsb")
+  state_set '["components"]' "$(python3 -c "import json;print(json.dumps('${comps[*]}'.split()))")"
+  ok "registered: ${comps[*]:-NOTHING}"
 }
 
 cmd_agentic() {
