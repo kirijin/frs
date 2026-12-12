@@ -70,7 +70,8 @@ reported context in short form, optional score suffixes.
     frs status                units, env, integrations
     frs health                endpoint checks + per-lane smoke suite
     frs keys list|add|remove  canonical env key management
-    frs cookie                one-time gemini.google.com sign-in (gsb)
+    frs cookie                gemini-web session: --auto (finds newest
+                              cookie export), --login, --import, --capture
     frs modify --port N       change carrier port
     frs agentic [--lane L]    AG: self-measured tool-calling probe
     frs aa --refresh          II: Artificial Analysis index fetch

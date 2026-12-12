@@ -533,7 +533,13 @@ cmd_cookie() {
 Why: gemini-web is driven by a real signed-in Google session. gsb saves
 that session once as accounts/acc1.json and renews it from there.
 
-Pick ONE:
+Pick ONE (the first is semi-automatic):
+
+  frs cookie --auto
+      Finds the newest cookie export in ~/Downloads (Cookie-Editor
+      JSON) or a local browser cookie DB and imports it. Your only
+      manual act: click Export in the extension. The live account is
+      backed up and restored if the import fails verification.
 
   frs cookie --login
       A browser window opens (gsb's own isolated profile). Sign in to
@@ -582,6 +588,62 @@ EOF
         --keep) ok "cookie file KEPT (--keep)" ;;
         *) rm -f -- "$f" && ok "cookie file deleted (live credential — do not keep it around)" ;;
       esac
+      ;;
+    --auto)
+      # Semi-automatic: the only manual act is clicking Export in the
+      # cookie extension. Discovery: newest cookie-export JSON in
+      # ~/Downloads (Cookie-Editor shape with google domains), then
+      # local browser cookie DBs. The live account is backed up and
+      # restored if the imported session fails verification.
+      local cand="" ckind="" f
+      # newest-first, shellcheck-safe (find -printf, not ls parsing)
+      while IFS= read -r f; do
+        if python3 - "$f" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+if isinstance(data, list) and data:
+    g = [e for e in data if isinstance(e, dict)
+         and e.get("name") and e.get("value")
+         and "google" in str(e.get("domain", ""))]
+    if g:
+        print(len(g))
+        sys.exit(0)
+sys.exit(1)
+PYEOF
+        then cand="$f"; ckind="json export"; break; fi
+      done < <(find "$HOME/Downloads" -maxdepth 1 -name '*.json' -type f -printf '%T@\t%p\n' 2>/dev/null | sort -rn | cut -f2-)
+      if [ -z "$cand" ]; then
+        while IFS= read -r f; do
+          cand="$f"; ckind="browser db"; break
+        done < <( { find "$HOME/.config/chromium" "$HOME/.config/google-chrome" -mindepth 2 -maxdepth 2 -name Cookies -type f -printf '%T@\t%p\n' 2>/dev/null; \
+                    find "$HOME/.mozilla/firefox" -mindepth 2 -maxdepth 2 -name cookies.sqlite -type f -printf '%T@\t%p\n' 2>/dev/null; } \
+                  | sort -rn | cut -f2- )
+      fi
+      [ -n "$cand" ] || die "no cookie source found — click Export (Cookie-Editor) and save to ~/Downloads, then re-run: frs cookie --auto"
+      say "found: $cand ($ckind)"
+      local prev=0
+      [ -f "$GSB_DIR/accounts/acc1.json" ] && { cp -a "$GSB_DIR/accounts/acc1.json" "$GSB_DIR/accounts/acc1.json.prev"; prev=1; }
+      if [ "$ckind" = "json export" ]; then
+        gsb --import-cookie acc1 --cookie-file "$cand" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed — file kept"; }
+      else
+        gsb --import-chrome acc1 --cookie-db "$cand" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed (encrypted DB? App-Bound Chrome cannot be read — use the extension export)"; }
+      fi
+      systemctl --user cat gemini-stealth-bridge >/dev/null 2>&1 && \
+        { systemctl --user restart gemini-stealth-bridge 2>/dev/null || true; sleep 3; ok "gsb daemon restarted (account loaded)"; }
+      if ! gsb --probe >/dev/null 2>&1; then
+        fail "imported session failed verification — previous account restored; source kept"
+        rm -f "$GSB_DIR/accounts/acc1.json"
+        [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"
+        systemctl --user restart gemini-stealth-bridge 2>/dev/null || true
+        return
+      fi
+      rm -f "$GSB_DIR/accounts/acc1.json.prev"
+      gsb --probe 2>&1 | tail -3
+      [ "$ckind" = "json export" ] && { rm -f -- "$cand"; ok "source file deleted (live credential)"; }
+      ok "done — lane check: frs health"
       ;;
     --capture)
       say "renewing via the capture profile (CDP, DBSC disabled)..."
