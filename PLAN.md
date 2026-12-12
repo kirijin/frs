@@ -504,3 +504,25 @@ Operational notes: the redirect target is raw (CDN lag applies to
 install.sh only, rarely changed); the Worker path remains available
 if a Workers-edit token is ever minted; cert renewals are automatic
 (certbot timer + DNS-01 with the zone token on the VPS).
+
+## Short-domain default round (2026-12-12, 329e565)
+
+Owner: "can you make it into just 'curl -fsSL https://frs.cache-node.online
+| sh'?" + "are --components carrier,opencode,gsb the default in the
+menu?"
+
+- Menu: YES already — item 2 defaults to carrier,opencode,gsb on
+  enter.
+- Entry: install.sh now defaults a BARE pipe (no args) to
+  `install --components carrier,opencode,gsb`; any args passthrough
+  (`| sh -s -- status` etc.). README + frs.sh header switched to the
+  short domain as primary; raw URL kept as fallback line.
+- FRS_ASSUME_YES=1 env escape added (skill rule: automation never
+  blocks on the clean prompt).
+- Found live: bare default install erased state.agents (empty
+  --agents overwrote) — fixed: empty agents list preserves the
+  registered ones. Demo: --agents hermes run -> bare rerun -> agents
+  intact ['hermes'].
+- Demonstrated: the literal bare command on debian13 (16 OKs) and on
+  the host (18 OKs, idempotent); 3/3 units, 69 models, gemini-web
+  live after both.
