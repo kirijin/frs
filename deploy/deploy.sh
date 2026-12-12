@@ -182,7 +182,8 @@ if [ "${SKIP_CARRIER:-0}" != "1" ]; then
   if [ "${FORCE:-0}" = "1" ] || [ ! -f "$RP/redactproxy.py" ]; then
     cp "$HERE/../stack/templates/catalog.json" "$HERE/../stack/templates/routes.json" \
        "$HERE/../stack/templates/rules.json" "$HERE/../stack/templates/redact-proxy.service" "$RP/" \
-      && cp "$HERE/../stack/redactproxy.py" "$HERE/../stack/test_ordering.py" "$RP/" \
+      && cp "$HERE/../stack/redactproxy.py" "$HERE/../stack/test_ordering.py" \
+            "$HERE/../stack/test_failover_guard.py" "$RP/" \
       && ok "templates + code staged" || fail "staging failed"
   else
     ok "carrier files present (FORCE=1 to restage)"
@@ -191,6 +192,8 @@ if [ "${SKIP_CARRIER:-0}" != "1" ]; then
   python3 -m py_compile "$RP/redactproxy.py" && ok "proxy compiles" || fail "redactproxy.py does not compile"
   ( cd "$RP" && python3 test_ordering.py >/dev/null 2>&1 ) && ok "fleet-order regression passes" \
     || fail "test_ordering.py failed"
+  ( cd "$RP" && python3 test_failover_guard.py >/dev/null 2>&1 ) && ok "failover ctx-guard regression passes" \
+    || fail "test_failover_guard.py failed"
   python3 - "$RP/catalog.json" "$HOME_DIR/.hermes/.env" <<'EOF'
 import json, sys, os, fnmatch
 cat, envp = sys.argv[1], sys.argv[2]

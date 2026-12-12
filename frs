@@ -222,8 +222,17 @@ install_carrier() {
   cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/smoke.py" 2>/dev/null || {
     mkdir -p "$CARRIER_DIR/scripts"; cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/"; }
   cp "$CACHE/src/stack/test_ordering.py" "$CARRIER_DIR/" 2>/dev/null || true
+  cp "$CACHE/src/stack/test_failover_guard.py" "$CARRIER_DIR/" 2>/dev/null || true
   cp "$CACHE/src/stack/agentic-probe.py" "$CACHE/src/stack/aa-fetch.py" "$CARRIER_DIR/" 2>/dev/null || true
-  cp "$CACHE/src/stack/templates/"*.json "$CARRIER_DIR/"
+  # per-machine configs are never clobbered by a reinstall: rules.json
+  # carries personal identity patterns (template ships that block EMPTY),
+  # catalog.json carries hand-curated roster pins, routes.json carries the
+  # lane map with ${VAR} refs resolved from .env — templates stage on
+  # virgin installs only; changes to them flow through the drift
+  # reconcile, never a blind cp
+  for j in "$CACHE/src/stack/templates/"*.json; do
+    [ -f "$CARRIER_DIR/$(basename "$j")" ] || cp "$j" "$CARRIER_DIR/"
+  done
   # canonical env must exist before first start (REDACT_DOTENV points at it)
   env_init
   # gates run against the STAGED copy; on failure the previous version
@@ -242,6 +251,15 @@ install_carrier() {
   fi
   rm -f "$CARRIER_DIR/redactproxy.py.prev"
   ok "fleet-order regression passes"
+  # ctx-guard gate (skip silently on older trees without the test)
+  if [ -f "$CARRIER_DIR/test_failover_guard.py" ] && \
+     ! ( cd "$CARRIER_DIR" && python3 test_failover_guard.py >/dev/null 2>&1 ); then
+    fail "failover ctx-guard regression failed — previous version kept live"
+    rm -f "$CARRIER_DIR/redactproxy.py"
+    [ "$prev" = "1" ] && mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
+    return
+  fi
+  [ -f "$CARRIER_DIR/test_failover_guard.py" ] && ok "failover ctx-guard regression passes" || true
   ensure_unit_dir
   local unit="$UNIT_DIR/redact-proxy.service"
   cat > "$unit" <<EOF

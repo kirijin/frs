@@ -52,6 +52,13 @@ Env:
   REDACT_UNHEALTHY_RETRY     default 15 (seconds before a dead lane is retried)
   REDACT_CHAIN_DEADLINE      default 360 (max seconds for one client request)
   REDACT_DEFAULT_CTX         default 262144 (context served for unknown models)
+  REDACT_FAILOVER_MODE       ctx_guarded (default) | same_model_only | legacy —
+                             the ctx guard: a hop may never shrink the served
+                             window; same_model_only allows only same-upstream
+                             mirrors; legacy = pre-guard behavior
+  REDACT_PRUNE_MISSES        default 2 (consecutive successful listing passes
+                             without a model before it auto-prunes from the
+                             roster; fetch errors never count as misses)
 """
 
 import hashlib
@@ -310,6 +317,10 @@ def _norm_model(m):
             break
     tp = m.get("top_provider")
     if isinstance(tp, dict):
+        # some lanes expose the serving window only inside top_provider
+        if not out.get("ctx") and isinstance(tp.get("context_length"), int) \
+                and tp["context_length"] > 0:
+            out["ctx"] = tp["context_length"]
         if not out.get("max_out") and isinstance(tp.get("max_completion_tokens"), int) \
                 and tp["max_completion_tokens"] > 0:
             out["max_out"] = tp["max_completion_tokens"]
@@ -356,6 +367,25 @@ def _chain_skip(mid, attempt, req_has_tools, chain_len):
         return "no_tools"
     return None
 
+def _served_ctx(mid, um=None):
+    """The ctx a client was TOLD for this model: catalog pin > this id's
+    discovery capture > the upstream id's capture (mirror pins share a live
+    upstream id, so they inherit its live window) > DEFAULT_CTX. The failover
+    guard compares SERVED values — the contract is 'the window you were shown
+    never shrinks', and the client can only know what we served."""
+    v = CATALOG_CTX.get(mid)
+    if v:
+        return v
+    e = DISCOVERED.get(mid)
+    if isinstance(e, dict) and e.get("ctx"):
+        return e["ctx"]
+    if um and um != mid:
+        e = DISCOVERED.get(um)
+        if isinstance(e, dict) and e.get("ctx"):
+            return e["ctx"]
+    return DEFAULT_CTX
+
+
 HEALTH = {}       # route -> bool (last probe result)
 DISCOVERED = {}   # auto-populated model id -> route (lower priority than catalog)
 DISCOVER_PATH = Path(os.environ.get("REDACT_DISCOVERED", HERE / "discovered.json"))
@@ -364,7 +394,30 @@ DISCOVER_INTERVAL = int(os.environ.get("REDACT_DISCOVER_INTERVAL", "1800"))
 DISCOVER_TTL = int(os.environ.get("REDACT_DISCOVER_TTL", "604800"))
 UNHEALTHY_RETRY = int(os.environ.get("REDACT_UNHEALTHY_RETRY", "15"))
 CHAIN_DEADLINE = int(os.environ.get("REDACT_CHAIN_DEADLINE", "360"))
-FAILOVER_STATUSES = {401, 403, 408, 413, 429, 500, 502, 503, 504}
+# 413 deliberately absent: a too-large payload cannot shrink by hopping to
+# another lane — it joins 400/422 in the "payload bugs never fail over" family.
+FAILOVER_STATUSES = {401, 403, 408, 429, 500, 502, 503, 504}
+# Failover ctx guard (see build_failover_chain): the chain never hops to a
+# model whose SERVED context window is smaller than the primary's — the
+# window the client was shown must never shrink mid-session. Modes:
+#   ctx_guarded      cross-model hops only when alternate ctx >= primary ctx
+#   same_model_only  strict — only same-upstream-id mirrors may serve alternates
+#   legacy           pre-guard behavior (all fleet alternates; escape hatch)
+FAILOVER_MODE = os.environ.get("REDACT_FAILOVER_MODE", "ctx_guarded").strip().lower()
+if FAILOVER_MODE not in ("ctx_guarded", "same_model_only", "legacy"):
+    print(f"redactproxy: unknown REDACT_FAILOVER_MODE {FAILOVER_MODE!r}"
+          " — using ctx_guarded", flush=True)
+    FAILOVER_MODE = "ctx_guarded"
+# Auto-prune: a roster entry (catalog pin or discovered id) absent from its
+# lane's listing for PRUNE_MISS_LIMIT CONSECUTIVE successful passes stops
+# rendering and stops serving (a pruned primary answers a local 404 — it
+# never hops, because its lane cannot serve it anyway). Only successful
+# listings count; a fetch error is no evidence and never prunes.
+PRUNE_MISS_LIMIT = int(os.environ.get("REDACT_PRUNE_MISSES", "2"))
+PRUNE_STATE_PATH = Path(os.environ.get("REDACT_PRUNE_STATE",
+                                       HERE / "prune_state.json"))
+PRUNED_ACTIVE = set()   # mids currently suppressed (rebuilt atomically on save)
+PRUNE_STATE = {}        # {"models": {mid: {"missing": n}}, "lanes": {route: max_rows}}
 
 
 def save_discovered():
@@ -405,6 +458,113 @@ def save_discovered():
             json.dump(merged, f, indent=1)
         os.replace(tmp, DISCOVER_PATH)
     DISCOVERED = merged
+
+
+def load_prune_state():
+    """Restore auto-prune counters. Corrupt/absent file -> empty state:
+    pruning merely restarts its miss-counting (fail-safe direction)."""
+    global PRUNE_STATE, PRUNED_ACTIVE
+    if not PRUNE_STATE_PATH.exists():
+        return
+    try:
+        with open(PRUNE_STATE_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            PRUNE_STATE = raw
+            PRUNED_ACTIVE = {mid for mid, st in raw.get("models", {}).items()
+                             if isinstance(st, dict)
+                             and st.get("missing", 0) >= PRUNE_MISS_LIMIT}
+    except (OSError, ValueError):
+        PRUNE_STATE, PRUNED_ACTIVE = {}, set()
+
+
+def save_prune_state():
+    """Atomic pointer swap (Q1/Q2 pattern): external readers can never see a
+    truncated file, request threads never see a partial PRUNED_ACTIVE."""
+    global PRUNED_ACTIVE
+    with _DISCOVER_LOCK:
+        PRUNED_ACTIVE = {mid for mid, st in PRUNE_STATE.get("models", {}).items()
+                         if isinstance(st, dict)
+                         and st.get("missing", 0) >= PRUNE_MISS_LIMIT}
+        tmp = PRUNE_STATE_PATH.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(PRUNE_STATE, f, indent=1)
+        os.replace(tmp, PRUNE_STATE_PATH)
+
+
+def prune_route(route, raw_ids, row_count):
+    """Auto-remove unavailable models (fleet honesty). Called ONLY after a
+    successful listing fetch for this route; a miss requires the lane to have
+    answered 200 and plainly not listed the id. A response far smaller than
+    the largest previously seen for this lane is treated as truncation
+    (pagination/filters upstream) and skips pruning entirely — a paginating
+    upstream must never mass-prune the fleet."""
+    lanes = PRUNE_STATE.setdefault("lanes", {})
+    prev_max = lanes.get(route, 0)
+    lanes[route] = max(prev_max, row_count)
+    if row_count and prev_max and row_count < prev_max * 0.5:
+        return
+    changed = False
+    models = PRUNE_STATE.setdefault("models", {})
+    # catalog pins on this route: count misses; at the limit suppress.
+    # An aliased pin (upstream_model differs from the display id) is SERVED
+    # when its UPSTREAM id is listed — the display id exists only here.
+    for mid, (rt, um) in list(CATALOG_MODELS.items()):
+        if rt != route:
+            continue
+        st = models.setdefault(mid, {"missing": 0})
+        served = mid in raw_ids or (um and um != mid and um in raw_ids)
+        if served:
+            if st.get("missing"):
+                st["missing"] = 0
+                changed = True
+        else:
+            st["missing"] = st.get("missing", 0) + 1
+            changed = True
+    # discovered ids on this route: at the limit drop from the ledger
+    # outright (faster than the 7d TTL; rediscovery re-adds on sight).
+    # mids that are ALSO catalog pins are counted by the pin loop above —
+    # counting them here too would double every miss and halve the limit.
+    popped = []
+    for mid, entry in list(DISCOVERED.items()):
+        if not isinstance(entry, dict) or entry.get("route") != route:
+            continue
+        if mid in CATALOG_MODELS:
+            continue
+        st = models.setdefault(mid, {"missing": 0})
+        if mid in raw_ids:
+            if st.get("missing"):
+                st["missing"] = 0
+                changed = True
+        else:
+            st["missing"] = st.get("missing", 0) + 1
+            changed = True
+            if st["missing"] >= PRUNE_MISS_LIMIT:
+                if DISCOVERED.pop(mid, None) is not None:
+                    popped.append(mid)
+    if popped:
+        # purge from the on-disk ledger too: save_discovered's field-level
+        # merge (disk first, memory wins) would otherwise resurrect popped
+        # entries on the next sighting-save elsewhere in the loop
+        with _DISCOVER_LOCK:
+            try:
+                with open(DISCOVER_PATH, encoding="utf-8") as f:
+                    disk = json.load(f)
+                if isinstance(disk, dict):
+                    for mid in popped:
+                        disk.pop(mid, None)
+                    tmp = DISCOVER_PATH.with_suffix(".json.tmp")
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(disk, f, indent=1)
+                    os.replace(tmp, DISCOVER_PATH)
+            except (OSError, ValueError):
+                pass  # ledger purging is best-effort; memory state is truth
+    active = {mid for mid, st in models.items()
+              if isinstance(st, dict) and st.get("missing", 0) >= PRUNE_MISS_LIMIT}
+    if active != PRUNED_ACTIVE:
+        changed = True
+    if changed:
+        save_prune_state()   # also rebinds PRUNED_ACTIVE atomically
 
 
 def load_discovered():
@@ -488,6 +648,7 @@ def discovery_loop():
                     exclude = want.get("exclude", [])
                 else:
                     contains, strip_prefix, exclude = want, "", []
+                raw_ids = set()   # pre-filter id set, for auto-prune evidence
                 seen = False
                 for m in data:
                     mid = (m.get("id") or "").strip()
@@ -495,6 +656,7 @@ def discovery_loop():
                         continue
                     if strip_prefix and mid.startswith(strip_prefix):
                         mid = mid[len(strip_prefix):]
+                    raw_ids.add(mid)
                     if contains and contains not in mid:
                         continue
                     if any(x in mid for x in exclude):
@@ -513,6 +675,10 @@ def discovery_loop():
                                 entry[k] = v
                 if seen:
                     save_discovered()
+                # auto-prune runs on EVERY successful listing, filtered or not:
+                # a lane that stops serving a model is evidence even when the
+                # discover filter would have hidden it from the roster.
+                prune_route(route, raw_ids, len(data))
             except Exception as e:
                 # discovery is best-effort; never break serving — but say why
                 # (Q1: a silent except deletes the feature with no trace)
@@ -539,11 +705,19 @@ def union_models_response():
     is a fallback, not a reported number."""
     rows = []
     for mid, (route, um) in list(CATALOG_MODELS.items()):  # snapshot (Q2)
+        if mid in PRUNED_ACTIVE:
+            continue  # auto-pruned: its lane no longer lists it
         entry = DISCOVERED.get(mid)
         if not isinstance(entry, dict):
             entry = {}
-        ctx = CATALOG_CTX.get(mid) or entry.get("ctx") or DEFAULT_CTX
+        # served ctx must resolve EXACTLY like the guard's _served_ctx:
+        # pin > own capture > shared-upstream capture (mirror pins inherit
+        # the live window of the upstream id they alias) > DEFAULT_CTX
         reported = CATALOG_CTX.get(mid) or entry.get("ctx")
+        if not reported and um and um != mid:
+            ue = DISCOVERED.get(um)
+            reported = ue.get("ctx") if isinstance(ue, dict) else None
+        ctx = reported or DEFAULT_CTX
         rows.append((is_supplementary(mid), mid, route, ctx, entry, reported))
     rows.sort(key=lambda r: (r[0], r[1].lower(), r[2].lower()))
     data = []
@@ -574,6 +748,60 @@ def union_models_response():
             row["may_train_on_prompts"] = entry["trains"]
         data.append(row)
     return json.dumps({"object": "list", "data": data}).encode()
+
+
+def build_failover_chain(obj, hits):
+    """Failover chain under the ctx guard. Returns (chain, primary_mid).
+
+    Primary = the requested catalog model. Alternates, in order:
+      1. same-upstream-id mirrors on other lanes (same model by
+         construction) — admitted when their SERVED ctx >= primary's;
+      2. ctx-guarded fleet alternates, in fleet order, admitted only when
+         SERVED ctx >= primary's SERVED ctx. The window the client was
+         shown must never shrink, so the guard compares SERVED values, and
+         an UNKNOWN window (DEFAULT_CTX) can never stand in for a known
+         larger one (unknown < known-large is the fail-proof direction).
+    Modes: ctx_guarded (default) | same_model_only (mirrors only) |
+    legacy (pre-guard behavior: every fleet alternate admitted).
+
+    A pruned primary yields ([], mid) — the caller answers a local 404;
+    a pruned model is gone from its lane's roster, so forwarding or
+    hopping it would only fabricate upstream errors.
+    """
+    chain = []
+    primary_mid = None
+    if isinstance(obj, dict) and obj.get("model") in CATALOG_MODELS:
+        mid = obj["model"]
+        primary_mid = mid
+        if mid in PRUNED_ACTIVE:
+            return chain, primary_mid
+        route, um = CATALOG_MODELS[mid]
+        chain.append((mid, route, um))
+        prim_ctx = _served_ctx(mid, um)
+        fleet = sorted(CATALOG_MODELS.items(),
+                       key=lambda kv: (is_supplementary(kv[0]),
+                                       kv[0].lower(),
+                                       kv[1][0].lower()))  # snapshot + fleet order (Q2)
+        mirrors, bigger = [], []
+        for m2, (r2, u2) in fleet:
+            if m2 == mid or r2 == route or m2 in PRUNED_ACTIVE:
+                continue
+            if u2 == um:
+                # same upstream model on another lane. Guarded on SERVED
+                # values in guarded modes: a stale pin on the mirror lane
+                # must not silently shrink the window either. legacy is the
+                # exact pre-guard behavior — mirrors unguarded there.
+                if FAILOVER_MODE == "legacy" or _served_ctx(m2, u2) >= prim_ctx:
+                    mirrors.append((m2, r2, u2))
+                continue
+            if FAILOVER_MODE == "legacy" or (
+                    FAILOVER_MODE == "ctx_guarded"
+                    and _served_ctx(m2, u2) >= prim_ctx):
+                bigger.append((m2, r2, u2))      # ctx-guarded next priority
+        chain += mirrors + bigger
+        chain = chain[:3]
+        hits["catalog_route"] = hits.get("catalog_route", 0) + 1
+    return chain, primary_mid
 
 
 def resolve_upstream(path):
@@ -716,28 +944,20 @@ class Handler(BaseHTTPRequestHandler):
                 # display tag "[route]" served in /v1/models — strip for lookup
                 obj["model"] = obj["model"].split(" [", 1)[0]
             body = json.dumps(obj).encode()
-        # failover chain: primary model, then same-model alternates, then
-        # priority-order catalog models on other routes. 400/422 never fail
-        # over (payload bugs); 401/403/429/5xx/network do.
-        chain = []
-        if isinstance(obj, dict) and obj.get("model") in CATALOG_MODELS:
-            mid = obj["model"]
-            route, um = CATALOG_MODELS[mid]
-            chain.append((mid, route, um))
-            for m2, (r2, u2) in sorted(CATALOG_MODELS.items(),
-                                       key=lambda kv: (is_supplementary(kv[0]),
-                                                       kv[0].lower(),
-                                                       kv[1][0].lower())):  # snapshot + fleet order (Q2)
-                if m2 != mid and u2 == um and r2 != route:
-                    chain.append((m2, r2, u2))          # same model, other lane
-            for m2, (r2, u2) in sorted(CATALOG_MODELS.items(),
-                                       key=lambda kv: (is_supplementary(kv[0]),
-                                                       kv[0].lower(),
-                                                       kv[1][0].lower())):  # snapshot + fleet order (Q2)
-                if m2 != mid and (m2, r2, u2) not in chain and r2 != route:
-                    chain.append((m2, r2, u2))          # next priority models
-            chain = chain[:3]
-            hits["catalog_route"] = hits.get("catalog_route", 0) + 1
+        # failover chain: primary model, then same-upstream mirrors, then
+        # ctx-guarded fleet alternates (FAILOVER_MODE; see
+        # build_failover_chain for the guard contract). 400/413/422 never
+        # fail over (payload bugs); 401/403/429/5xx/network do.
+        chain, primary_mid = build_failover_chain(obj, hits)
+        if primary_mid is not None and primary_mid in PRUNED_ACTIVE:
+            msg = json.dumps({"error": {"message":
+                    "redactproxy: model '" + primary_mid + "' was auto-pruned"
+                    " — its lane no longer lists it. Re-pick a model from"
+                    " /v1/models.",
+                    "type": "redactproxy_pruned_model"}}).encode()
+            self._relay(404, msg, {"Content-Type": "application/json"})
+            audit("pruned:" + primary_mid, {"pruned": 1}, 0, 404)
+            return
         if not chain:
             chain = [(None, upstream_base, None)]
         deadline = time.monotonic() + CHAIN_DEADLINE
@@ -765,7 +985,12 @@ class Handler(BaseHTTPRequestHandler):
                 with urllib.request.urlopen(req, timeout=300) as resp:
                     payload = resp.read()
                     status = resp.status
-                    self._relay(status, payload, dict(resp.headers))
+                    rhdrs = dict(resp.headers)
+                    if attempt > 1 and primary_mid:
+                        # hop visibility: the client must be able to tell
+                        # that the answering model is not the requested one
+                        rhdrs["X-Redact-Failover"] = f"{primary_mid} -> {mid or route}"
+                    self._relay(status, payload, rhdrs)
                     audit(route + rest, hits, len(b2), status, b2, attempt)
                     last_status, last_err = status, None
                     break
@@ -813,6 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     host, _, port = LISTEN.rpartition(":")
     load_discovered()
+    load_prune_state()
     threading.Thread(target=health_loop, daemon=True).start()
     if DISCOVER_ROUTES:
         threading.Thread(target=discovery_loop, daemon=True).start()

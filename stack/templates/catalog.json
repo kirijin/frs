@@ -1,5 +1,5 @@
 {
-  "_doc": "Composite 'free-redact' provider catalog. One model id -> one upstream route + upstream model id (aliasing allowed). Picker AND failover order are ALPHABETICAL ((supplementary?, model id, provider name)) — file order here is irrelevant. key_env values may be exact env names or globs (*GROQ*API_KEY) resolved against ~/.hermes/.env — Hermes-generated custom-provider names carry per-install hex ids.",
+  "_doc": "Composite 'free-redact' provider catalog. One model id -> one upstream route + upstream model id (aliasing allowed). Picker AND failover order are ALPHABETICAL ((supplementary?, model id, provider name)) \u2014 file order here is irrelevant. key_env values may be exact env names or globs (*GROQ*API_KEY) resolved against ~/.hermes/.env \u2014 Hermes-generated custom-provider names carry per-install hex ids.",
   "models": [
     {
       "id": "glm-5.3-flash",
@@ -35,11 +35,6 @@
       "id": "mimo-v2.6-flash-free",
       "route": "opencode",
       "upstream_model": "mimo-v2.6-flash-free"
-    },
-    {
-      "id": "beam-free",
-      "route": "opencode",
-      "upstream_model": "beam-free"
     },
     {
       "id": "openai-large",
@@ -86,6 +81,104 @@
       "id": "subquadratic/subq-savant-1.4",
       "route": "vercel",
       "upstream_model": "subquadratic/subq-savant-1.4"
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "route": "kilocode",
+      "upstream_model": "nvidia/nemotron-3-ultra-550b-a55b:free"
+    },
+    {
+      "id": "kilo/meta/muse-ember-1.1:free",
+      "route": "kilocode",
+      "upstream_model": "meta/muse-ember-1.1:free"
+    },
+    {
+      "id": "kilo/recursive/flint-v1.1:free",
+      "route": "kilocode",
+      "upstream_model": "recursive/flint-v1.1:free"
+    },
+    {
+      "id": "gemini-flash-latest",
+      "route": "gemini",
+      "upstream_model": "gemini-flash-latest",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-flash-lite-latest",
+      "route": "gemini",
+      "upstream_model": "gemini-flash-lite-latest",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "route": "gemini",
+      "upstream_model": "gemini-2.5-flash",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-2.5-flash-lite",
+      "route": "gemini",
+      "upstream_model": "gemini-2.5-flash-lite",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "route": "gemini",
+      "upstream_model": "gemini-3-flash-preview",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.1-flash-lite-preview",
+      "route": "gemini",
+      "upstream_model": "gemini-3.1-flash-lite-preview",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "route": "gemini",
+      "upstream_model": "gemini-3.1-flash-lite",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "route": "gemini",
+      "upstream_model": "gemini-3.5-flash",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "route": "gemini",
+      "upstream_model": "gemini-3.5-flash-lite",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "route": "gemini",
+      "upstream_model": "gemini-3.6-flash",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "route": "gemini",
+      "upstream_model": "gemini-3.7-flash",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "route": "gemini",
+      "upstream_model": "gemini-3.8-flash",
+      "context_length": 1048576
+    },
+    {
+      "id": "gemini-robotics-er-2-preview",
+      "route": "gemini",
+      "upstream_model": "gemini-robotics-er-2-preview",
+      "context_length": 131072
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "route": "kilocode",
+      "upstream_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
     }
   ],
   "key_env": {
@@ -132,7 +225,7 @@
   },
   "discover_filter": {
     "openrouter": ":free",
-    "kilocode": ":free",
+    "kilocode": "free",
     "gemini": {
       "contains": "gemini",
       "strip_prefix": "models/",
