@@ -451,6 +451,62 @@ cmd_health() {
   fi
 }
 
+KEYS_SCAN_PATHS="$HOME/.env $HOME/.hermes/.env $HOME/.claude/.env $HOME/.codex/.env"
+for d in "$HOME"/.config/*/; do KEYS_SCAN_PATHS="$KEYS_SCAN_PATHS ${d}.env"; done
+for d in "$HOME"/src/*/; do KEYS_SCAN_PATHS="$KEYS_SCAN_PATHS ${d}.env"; done
+
+keys_apiish() { # KEY is API-ish? (catalog key_env glob, or the standard names)
+  local k="$1" pat
+  case "$k" in
+    *_API_KEY|*_TOKEN|*_SECRET|API_KEY) return 0 ;;
+  esac
+  while IFS='|' read -r pat; do
+    [ -n "$pat" ] || continue
+    [[ "$k" == "$pat" ]] && return 0
+  done < <(python3 - "$CARRIER_DIR/catalog.json" <<'PYEOF'
+import json, sys
+try: cat = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception: sys.exit(0)
+print("|".join(sorted(set(cat.get("key_env", {}).values()))))
+PYEOF
+)
+  return 1
+}
+
+keys_import_file() { # $1=file $2=apiish(0/1) -> imports KEY=VALUE lines not already present
+  local file="$1" apiish="${2:-0}" imported=0 skipped=0 considered=0 k v line
+  [ -f "$file" ] || { warn "import source not found: $file"; return 1; }
+  touch "$ENVF"; chmod 600 "$ENVF" 2>/dev/null || true
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in ''|'#'*) continue;; esac
+    case "$line" in *=*) ;; *) continue;; esac
+    k="${line%%=*}"; v="${line#*=}"
+    k="$(printf '%s' "$k" | tr -d ' ')"; v="${v# }"
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    considered=$((considered+1))
+    if [ "$apiish" = "1" ] && ! keys_apiish "$k"; then continue; fi
+    if grep -q "^$k=" "$ENVF"; then skipped=$((skipped+1)); continue; fi
+    printf '%s=%s\n' "$k" "$v" >> "$ENVF"
+    imported=$((imported+1))
+  done < "$file"
+  ok "imported from $file: $imported added, $skipped already present ($considered considered)"
+}
+
+keys_scan_and_import() { # scan generic locations, import API-ish keys not yet present
+  local f total_imported=0
+  for f in $KEYS_SCAN_PATHS; do
+    [ -f "$f" ] || continue
+    local before after
+    before="$(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=' "$ENVF" 2>/dev/null || echo 0)"
+    keys_import_file "$f" 1 || continue
+    after="$(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=' "$ENVF" 2>/dev/null || echo 0)"
+    [ "$after" -gt "$before" ] && total_imported=$((total_imported+after-before))
+  done
+  [ "$total_imported" -gt 0 ] && ok "scan total: $total_imported key(s) imported into the canonical env"
+  return 0
+}
+
 cmd_keys() {
   local sub="${1:-list}"; shift || true
   case "$sub" in
@@ -487,7 +543,15 @@ EOF
       [ "$DRY_RUN" = "1" ] || sed -i "/^$1=/d" "$ENVF"
       ok "key $1 removed"
       ;;
-    *) die "keys list|add K=V|remove NAME" ;;
+    import)
+      if [ -n "${1:-}" ]; then
+        keys_import_file "$1" 0
+      else
+        say "scanning generic env locations (importing API-ish keys only):"
+        keys_scan_and_import
+      fi
+      ;;
+    *) die "keys list|add K=V|remove NAME|import [FILE]" ;;
   esac
 }
 
@@ -835,6 +899,12 @@ cmd_install() {
   fetch_stack
   env_init
   [ -n "$RESOLVED_SHA" ] && state_set '["resolved_commit"]' "\"$RESOLVED_SHA\"" || true
+  # fresh install: the canonical env starts empty — import keys from the
+  # generic env locations once (API-ish keys only, sources never modified)
+  if [ "$(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=' "$ENVF" 2>/dev/null || echo 0)" = 0 ]; then
+    say "  fresh canonical env — scanning generic env locations for keys..."
+    keys_scan_and_import
+  fi
   # F1: the vacuum box must get a persistent `frs` command. rm first:
   # install(1) follows symlinks and would overwrite the link TARGET.
   mkdir -p "$HOME/.local/bin"
@@ -1000,7 +1070,25 @@ menu() {
       3) cmd_status ;;
       4) cmd_modify ;;
       5) cmd_health ;;
-      6) cmd_keys list ;;
+      6)
+        while true; do
+          printf '\n%s-- keys manager --%s\n' "$C_B" "$C_X"
+          printf ' 1) list (lane coverage)   4) import from a file\n'
+          printf ' 2) add KEY=VALUE          5) scan common env locations\n'
+          printf ' 3) remove NAME            0) back\n'
+          printf 'Choice: '
+          local kch=""
+          read -r kch </dev/tty 2>/dev/null || { say "(no tty)"; break; }
+          case "$kch" in
+            1) cmd_keys list ;;
+            2) printf 'KEY=VALUE: '; read -r kv </dev/tty; [ -n "$kv" ] && cmd_keys add "$kv" ;;
+            3) printf 'KEY to remove: '; read -r kn </dev/tty; [ -n "$kn" ] && cmd_keys remove "$kn" ;;
+            4) printf 'file path: '; read -r kf </dev/tty; [ -n "$kf" ] && cmd_keys import "$kf" ;;
+            5) cmd_keys import ;;
+            0|"") break ;;
+            *) say "  0-5 only" ;;
+          esac
+        done ;;
       7) cmd_cookie ;;
       8) cmd_uninstall --keep-keys ;;
       9) cmd_agentic --all ;;
