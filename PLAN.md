@@ -544,3 +544,24 @@ menu?"
 - Sequencing lesson repeated ONE more time: the first tty test ran the
   STAGED copy (pre-color pushed main) — commit+push BEFORE restaging
   when testing uncommitted visual work.
+
+## UX correction round (2026-12-12, 0e9b230 base)
+
+Owner: "bare 'curl|sh' just starts installation with no prompt! It
+must bring up the menu; only selecting install prompts for options;
+if none selected, it installs the full stack." — Correct: the
+short-domain default round had inverted this.
+
+- install.sh: auto-install default REMOVED — bare pipe = pure
+  passthrough -> frs.sh menu.
+- Menu install flow completed: prompts components (enter = full
+  stack) AND agents (enter = none).
+- README + frs.sh header corrected (menu; non-interactive pipe shown
+  with explicit args).
+- Verified: no-tty bare pipe exits with the hint, installs nothing;
+  interactive tty (script pty): menu -> 2 -> enters -> full install
+  -> back to menu; debian13 over ssh -tt: menu renders through the
+  real short domain, '0' quits.
+- Cosmetic: /dev/tty read error silenced (redirect order).
+- Raw CDN lag struck again during verification (pre-revert install.sh
+  served for minutes) — poll-verified before concluding.
