@@ -18,8 +18,9 @@ ensure_unit_dir() { mkdir -p "$UNIT_DIR"; }
 install_bun() { # bun via github zip + python zipfile — no unzip dependency
   export PATH="$HOME/.bun/bin:$PATH"
   have bun && return 0
+  have python3 || { fail "python3 missing — required to extract the bun archive"; return 1; }
   local bv="bun-v1.4.5" arch
-  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=aarch64;; *) arch=x64;; esac
+  case "$(uname -m)" in x86_64) arch=x64;; aarch64) arch=aarch64;; *) fail "unsupported architecture: $(uname -m)"; return 1;; esac
   local tmp; tmp="$(mktemp -d)"
   curl -fsSL --retry 3 -o "$tmp/bun.zip" \
     "https://github.com/oven-sh/bun/releases/download/${bv}/bun-linux-${arch}.zip" \
@@ -214,7 +215,7 @@ Type=simple
 Environment=REDACT_LISTEN=127.0.0.1:${PORT_CARRIER}
 Environment=REDACT_DOTENV=%h/.config/frs/.env
 Environment=REDACT_UPSTREAM=https://freeinference.org
-ExecStart=/usr/bin/python3 %h/.redact-proxy/redactproxy.py
+ExecStart=$( [ -x /usr/bin/python3 ] && echo /usr/bin/python3 || command -v python3 ) %h/.redact-proxy/redactproxy.py
 Restart=on-failure
 RestartSec=5
 
@@ -238,6 +239,7 @@ install_opencode() {
   have bun || { fail "bun unavailable — skipping opencode bridge"; return; }
   ok "bun $(bun --version 2>/dev/null)"
   ensure_unit_dir
+  have git || { fail "git missing — needed to clone the bridge"; return; }
   if [ ! -d "$BRIDGE_DIR/.git" ] || [ "${FORCE:-0}" = "1" ]; then
     rm -rf "$BRIDGE_DIR"
     git clone --depth 50 https://github.com/azrinaldi/opencode-free-bridge.git "$BRIDGE_DIR" >/dev/null 2>&1 \
@@ -283,7 +285,7 @@ install_opencode() {
 install_gsb() {
   step "gemini-stealth-bridge (:${PORT_GSB})"
   local ver="v0.4.5" bin="$HOME/.local/bin/gsb"
-  local arch; case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) arch=amd64;; esac
+  local arch; case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) fail "unsupported architecture: $(uname -m)"; return;; esac
   mkdir -p "$HOME/.local/bin" "$GSB_DIR/accounts"
   local tmp ok_dl=0
   local asset="gsb_linux_${arch}"
@@ -559,6 +561,13 @@ cmd_install() {
   fetch_stack
   env_init
   [ -n "$RESOLVED_SHA" ] && state_set '["resolved_commit"]' "\"$RESOLVED_SHA\"" || true
+  # F1: the vacuum box must get a persistent `frs` command. rm first:
+  # install(1) follows symlinks and would overwrite the link TARGET.
+  mkdir -p "$HOME/.local/bin"
+  rm -f "$HOME/.local/bin/frs"
+  install -m 755 "$CACHE/src/frs.sh" "$HOME/.local/bin/frs" \
+    && ok "CLI staged: ~/.local/bin/frs (use it for all later commands)" \
+    || warn "could not stage ~/.local/bin/frs"
   # B5: user units stop at logout without linger — the fresh-SSH-box trap
   if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != "yes" ]; then
     loginctl enable-linger 2>/dev/null && ok "linger enabled (units survive logout/reboot)" \

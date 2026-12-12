@@ -336,3 +336,31 @@ Owner approved all three residual items:
   line. Demo: sabotage tree via FRS_LOCAL -> "FAIL staged proxy does
   not compile — keeping previous version live", installed hash
   unchanged, 68 models still served.
+
+## Neutrality round (2026-12-12, b0c9b17 base) — the vacuum-box question
+
+Owner challenge: "imagine install in a vacuum on an unidentified
+generic Linux machine — where would the frs command link from?"
+
+- F1 [Required] the installer never installed ITSELF: curl|sh staged
+  components but left no `frs` command behind (my manual symlink to
+  ~/src/frs/frs.sh was host-specific and meaningless in a vacuum).
+  Fixed: cmd_install stages CACHE/src/frs.sh -> ~/.local/bin/frs
+  (0755). Subtlety: install(1) follows symlinks — the stage rm -f's a
+  possible dev symlink first, else it would overwrite the link TARGET
+  (the repo working file). Demo: standalone `frs status` works; real
+  file, not a link.
+- F2 resolved python3 at install time — first attempt (command -v)
+  CAPTURED THE INVOKING ENVIRONMENT's interpreter (here: a hermes venv
+  path that rotates on hermes updates — agent-driven installs would
+  bake that in). Corrected: prefer /usr/bin/python3, fall back to
+  PATH. Demo: unit now shows /usr/bin/python3; carrier healthy.
+- F3 prereq honesty: install_bun requires python3 (its extractor) and
+  runs before any python3 check; opencode clone needs git (was
+  misreported as a network failure). Both checked with named FAILs.
+- F4 arch mapping silently defaulted to x64/amd64 on unknown arches.
+  Now fails loudly. Demo: stubbed uname=riscv64 -> "FAIL unsupported
+  architecture: riscv64".
+- Sweep result: everything else is $HOME/XDG-relative and
+  env-overridable (FRS_REPO/FRS_REF/FRS_LOCAL/FRS_HOME) — no other
+  host assumptions found.
