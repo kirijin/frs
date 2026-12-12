@@ -14,7 +14,7 @@ import urllib.request
 
 CARRIER = os.environ.get("FRS_CARRIER", "http://127.0.0.1:8130")
 DISCOVERED = pathlib.Path.home() / ".redact-proxy/discovered.json"
-ENVF = pathlib.Path(os.environ.get("REDACT_DOTENV", pathlib.Path.home() / ".config/frs/env"))
+ENVF = pathlib.Path(os.environ.get("REDACT_DOTENV", pathlib.Path.home() / ".config/frs/.env"))
 API = "https://artificialanalysis.ai/api/v2/language/models"
 
 

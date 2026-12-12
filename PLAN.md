@@ -3,12 +3,12 @@
 One-command installer/manager for the free-model access stack (redact-proxy
 carrier + opencode-free-bridge + gemini-stealth-bridge), invocable as:
 
-    curl -fsSL https://omp.sh/install | bash -s -- install
+    curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
 
 Entry point `install.sh` (POSIX sh, ~10 lines) bootstraps and executes
 `frs.sh` (bash) from the pinned repo ref. Decisions locked by the owner
 2026-12-11: public `kirijin/frs` repo (stack moves here from the-pool);
-canonical env at `~/.config/frs/env` with per-agent symlinks + generated
+canonical env at `~/.config/frs/.env` with per-agent symlinks + generated
 shell snippets (NOT `~/.hermes/.env`); interactive menu when invoked with
 no arguments; Linux-only this run; dedicated win/macos scripts later.
 
@@ -24,7 +24,7 @@ no arguments; Linux-only this run; dedicated win/macos scripts later.
   `aa-fetch.py`, `skill/` (management skill installed into agent profiles),
   `opencode-bridge-overlay/` (vendored gate fixes + ctx exposure),
   `gemini-stealth-bridge/SKILL.md`, `opencode-free-bridge/` skill.
-- Canonical env: `~/.config/frs/env` (KEY=VALUE, 0600). Distribution:
+- Canonical env: `~/.config/frs/.env` (KEY=VALUE, 0600). Distribution:
   (a) symlink as `<agent>/.env` for agents that read dotenv
       (Hermes: `~/.hermes/.env` → canonical; existing real file is merged
       into canonical then replaced by the symlink, original backed up),
@@ -137,9 +137,37 @@ quirk); the published raw.githubusercontent URL replaces it for real.
   repointed to frs; manifest regenerated; closure 0 dangling; pushed
   d30eba1.
 - Host adopt: state.json = carrier+opencode+gsb; env canonical at
-  ~/.config/frs/env with hermes symlink; health 11 PASS / 0 FAIL /
+  ~/.config/frs/.env with hermes symlink; health 11 PASS / 0 FAIL /
   2 SKIP (opencode keyless by design, pollinations no key).
 - Known limits (by design, not bugs): II absent — AA v2 models list now
   Pro-gated (403 measured live); AG live (deepseek-v4-flash AG-100).
-  omp.sh short link still points at can1357/oh-my-pi — own domain needed
-  for the 9-char URL; raw.githubusercontent URL works today.
+  short-link domain not yet acquired; raw URL is the entry today.
+
+## Correction round (2026-12-12)
+
+- Canonical env renamed: `~/.config/frs/.env` (dotfile). Old `env` path
+  references purged from code; `env.sh`/`env.fish` snippets regenerate
+  from it (comments/invalid lines filtered — earlier generator exported
+  comment lines as garbage).
+- Agent .env integration redesigned: APPEND-ONLY marked block
+  (`# >>> frs … # <<< frs`), agent's own keys never touched, block
+  carries only keys the agent lacks, agent file backed up
+  (`*.frs-backup-*`) before first touch; legacy symlink dereferenced to
+  a real file on upgrade.
+- Carrier unit: REDACT_DOTENV → `%h/.config/frs/.env` (duplicate line
+  bug in template fixed).
+- omp.sh example removed from all code (install.sh header, PLAN) —
+  raw.githubusercontent URL is the entry.
+- redactproxy.py save_discovered: now merges with the on-disk ledger
+  (field-level, memory wins on conflicts). Root cause of a real bug:
+  external ledger writers (agentic-probe, aa-fetch) raced the carrier's
+  in-memory snapshot — the next discovery save silently dropped
+  externally-added `agentic`/`aa_ii` fields. Regression proof: probe →
+  carrier restart → AG-100 suffix survives (was dropped before fix).
+- Live incident (not a code bug): gsb acc1 session died (401 rotation
+  rejections 20:12-21:15), account file removed + config key rotated
+  during the 21:55 window; canonical GSB_API_KEY re-synced to the new
+  config key via `frs.sh install --components gsb`. gemini-web lane
+  serves 0 models pending `frs.sh cookie` / `gsb --login acc1` — user
+  action (browser + Google sign-in).
+- status: key count now counts real KEY= lines (was non-blank lines).

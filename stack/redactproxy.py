@@ -369,17 +369,34 @@ FAILOVER_STATUSES = {401, 403, 408, 413, 429, 500, 502, 503, 504}
 
 def save_discovered():
     """Persist, pruning expired entries (Q6: the stale catalog no longer
-    grows monotonically — anything older than DISCOVER_TTL is dropped)."""
+    grows monotonically — anything older than DISCOVER_TTL is dropped).
+    Merges with the on-disk ledger first: external writers (agentic-probe,
+    aa-fetch) add fields (agentic, aa_ii) between discovery passes, and a
+    blind memory-dump used to silently drop them (field-level merge, memory
+    wins on conflicts)."""
     now = time.time()
-    fresh = {}
-    for mid, entry in DISCOVERED.items():
-        ts = entry.get("ts", now) if isinstance(entry, dict) else now
-        if now - ts <= DISCOVER_TTL:
-            fresh[mid] = entry
+    disk = {}
+    try:
+        with open(DISCOVER_PATH, encoding="utf-8") as f:
+            disk = json.load(f)
+        if not isinstance(disk, dict):
+            disk = {}
+    except Exception:
+        disk = {}
+    merged = {}
+    for src in (disk, DISCOVERED):
+        for mid, entry in src.items():
+            ts = entry.get("ts", now) if isinstance(entry, dict) else now
+            if now - ts > DISCOVER_TTL:
+                continue
+            if mid in merged and isinstance(merged[mid], dict) and isinstance(entry, dict):
+                merged[mid] = {**merged[mid], **entry}
+            else:
+                merged[mid] = entry
     DISCOVERED.clear()
-    DISCOVERED.update(fresh)
+    DISCOVERED.update(merged)
     with open(DISCOVER_PATH, "w", encoding="utf-8") as f:
-        json.dump(DISCOVERED, f, indent=1)
+        json.dump(merged, f, indent=1)
 
 
 def load_discovered():

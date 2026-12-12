@@ -1,6 +1,6 @@
 #!/bin/sh
 # install.sh — bootstrap for the Free-Redacted Stack.
-#   curl -fsSL https://omp.sh/install | bash -s -- install
+#   curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
 # Fetches frs.sh and executes it. FRS_BASE overrides the source URL
 # (default: raw.githubusercontent.com/<repo>/<ref>).
 set -eu
