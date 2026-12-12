@@ -102,7 +102,9 @@ fetch_stack() { # stack sources -> $CACHE/src
     || die "stack fetch failed from $url (network? repo private?)"
   rm -rf "$CACHE/src"; mkdir -p "$CACHE/src"
   tar -xzf "$CACHE/stack.tar.gz" -C "$CACHE/src" --strip-components=1
-  [ -f "$CACHE/src/frs" ] || die "fetched tree has no frs — wrong ref?"
+  # staged copies from before the frs.sh->frs rename restage from either name
+  [ -f "$CACHE/src/frs" ] || [ -f "$CACHE/src/frs.sh" ] \
+    || die "fetched tree has no frs — wrong ref?"
   ok "stack sources fetched (ref $REF${RESOLVED_SHA:+, commit ${RESOLVED_SHA:0:8}})"
 }
 
@@ -909,7 +911,8 @@ cmd_install() {
   # install(1) follows symlinks and would overwrite the link TARGET.
   mkdir -p "$HOME/.local/bin"
   rm -f "$HOME/.local/bin/frs"
-  install -m 755 "$CACHE/src/frs" "$HOME/.local/bin/frs" \
+  local frs_src="$CACHE/src/frs"; [ -f "$frs_src" ] || frs_src="$CACHE/src/frs.sh"
+  install -m 755 "$frs_src" "$HOME/.local/bin/frs" \
     && ok "CLI staged: ~/.local/bin/frs (use it for all later commands)" \
     || warn "could not stage ~/.local/bin/frs"
   # mark-dawn lesson: new LOGIN shells may not have ~/.local/bin on PATH

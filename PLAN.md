@@ -749,5 +749,10 @@ just frs? why .github folder?"
   ordering regression) runs on every push; first run green.
 - Reference sweep: install.sh glob+messages, ci.yml, README layout,
   deploy legacy notes, internal staging paths, host symlink
-  (~/.local/bin/frs -> ~/src/frs/frs). VM restage via the renamed
-  tree verified (debian13 + fedora43).
+  (~/.local/bin/frs -> ~/src/frs/frs).
+- RENAME PARADOX found by the VMs: EXISTING installs stage the old
+  code, which checks for frs.sh in the fetched tree — a renamed tree
+  breaks their self-update. Fixed in the new code with a dual-name
+  fallback (frs or frs.sh accepted when restaging/staging); the VMs
+  were re-bootstrapped once via raw install.sh (the same one command
+  any real user would run) and verified on 4e6a5547.
