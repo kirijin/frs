@@ -125,9 +125,9 @@ Outlined and designed, not fully polished yet. In the order they land:
   upstream access, not on us.
 - **Agent integrations beyond hermes**: the append-only dotenv block
   pattern extends to any agent dir. Only `hermes` is wired today.
-- **v1.0 tag**: the installer carries `FRS_VERSION=1.0.0`. A git tag
-  lands after the platform installers do, so `FRS_REF=v1.0` becomes
-  the pinned production ref.
+- **v1.0 tag**: tagged. `FRS_REF=v1.0.0` pins the audited Linux
+  release; the platform installers land as v1.1+ without moving the
+  pin.
 
 ## Warnings
 
