@@ -415,3 +415,25 @@ Owner: "copy relevant keys from host to vms and rerun tests."
   — fixed to frs-canonical chain; catalog fallback lacked the frs
   repo layout — added stack/templates/ candidate. Both pushed
   (1167bec, c947e81); VM updated through its own `frs install`.
+
+## QU.md #4 round (2026-12-12, 505fda0 base)
+
+Owner: "absolutely unclear what the fuck 'frs cookie' want me to
+give it." Root cause: bare `frs cookie` silently launched gsb --login
+(browser sign-in) with zero explanation, and the headless/VM path
+(cookie-file import) wasn't exposed at all.
+
+- cmd_cookie rewritten guide-first: bare `frs cookie` prints what the
+  lane needs and the four paths — --login (interactive, desktop),
+  --import FILE (headless/VM; Cookie-Editor JSON or raw header; file
+  DELETED after successful import — live credential), --capture (CDP
+  renewal from the capture profile), --renew (full chain), --setup.
+- --login preflights the desktop (no DISPLAY/WAYLAND -> named pointer
+  to the --import path); --import validates the file and keeps it on
+  failure; unknown modes print usage instead of side effects.
+- gsb's own measured reality on this box (App-Bound cookie encryption,
+  key_found=false) is covered by the guide: --login uses gsb's
+  disposable profile and avoids DBSC; Firefox or Cookie-Editor export
+  are the other safe sources.
+- Demo: guide quoted; --bogus -> usage; --import missing -> named
+  error. Restaged to ~/.local/bin/frs via install.

@@ -361,7 +361,7 @@ QUICK START
   frs.sh install --components carrier,opencode,gsb --agents hermes
   #   add --clean to wipe an existing stack first (canonical env preserved)
   frs.sh keys list            # what is missing
-  frs.sh cookie               # one-time gemini.google.com sign-in
+  frs cookie                  # gemini-web session: guide + 4 paths (login/import/capture/renew)
   frs.sh health               # per-lane verification
   Point your agent at http://127.0.0.1:8130/v1 (provider free-redact).
 EOF
@@ -463,9 +463,79 @@ EOF
 }
 
 cmd_cookie() {
-  local mode="${1:---login}"
-  have gsb || die "gsb not installed"
+  # The gemini-web lane needs a signed-in Google session ("cookie").
+  # gsb stores it as accounts/acc1.json. Four ways to get there:
+  #   --login    interactive: gsb opens its OWN browser window, you sign
+  #              in to Google once, the session is saved. Needs a desktop.
+  #   --import F headless: export cookies from a browser that is signed
+  #              in to gemini.google.com (Cookie-Editor JSON or raw
+  #              header) and pass the file. Deleted after success.
+  #   --capture  renewal: reuse the signed-in capture profile via CDP
+  #              (gsb-capture); needs gsb-capture-setup done once.
+  #   --renew    the full chain: probe -> capture -> login.
+  local mode="${1:---help}"
+  have gsb || die "gsb not installed — run: frs install --components gsb"
   case "$mode" in
+    --help|help|"")
+      cat <<'EOF'
+== cookie: give the gemini-web lane a Google session
+
+Why: gemini-web is driven by a real signed-in Google session. gsb saves
+that session once as accounts/acc1.json and renews it from there.
+
+Pick ONE:
+
+  frs cookie --login
+      A browser window opens (gsb's own isolated profile). Sign in to
+      Google with the account you want the lane to use. The session is
+      saved automatically. Needs a desktop session on this machine.
+
+  frs cookie --import FILE
+      Headless/VM path. On ANY desktop with a browser signed in to
+      gemini.google.com: export the cookies (Cookie-Editor extension ->
+      JSON, or a raw Cookie header), copy the file here, then run this.
+      The file is a LIVE credential — it is deleted after a successful
+      import (add --keep to retain it).
+
+  frs cookie --capture
+      Renewal when the lane starts failing: reuses the capture profile
+      (set up once with --setup) over CDP. No sign-in needed.
+
+  frs cookie --renew
+      The full renewal chain: probe -> capture -> login fallback.
+
+  frs cookie --setup
+      One-time: creates the capture profile and opens it for the first
+      sign-in (DBSC disabled so sessions are renewable).
+EOF
+      ;;
+    --login)
+      if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        die "no desktop session on this machine — use: frs cookie --import FILE (headless path; see: frs cookie)"
+      fi
+      say "launching gsb's isolated browser — sign in to Google in the window;"
+      say "the session is saved as acc1 automatically when you close it."
+      gsb --login acc1 && gsb --probe 2>&1 | tail -3
+      ;;
+    --import)
+      local f="${2:-}"
+      [ -n "$f" ] || die "usage: frs cookie --import FILE [--keep]  (Cookie-Editor JSON or raw Cookie header)"
+      [ -f "$f" ] || die "cookie file not found: $f"
+      say "importing session from $f into accounts/acc1 ..."
+      gsb --import-cookie acc1 --cookie-file "$f" || die "import failed — file kept for retry"
+      gsb --probe 2>&1 | tail -3
+      case "${3:-}" in
+        --keep) ok "cookie file KEPT (--keep)" ;;
+        *) rm -f -- "$f" && ok "cookie file deleted (live credential — do not keep it around)" ;;
+      esac
+      ;;
+    --capture)
+      say "renewing via the capture profile (CDP, DBSC disabled)..."
+      gsb-capture && gsb --probe 2>&1 | tail -3 || die "capture failed — is the capture profile signed in? (see: frs cookie --setup)"
+      ;;
+    --renew)
+      gsb-renew 2>&1 | tail -8
+      ;;
     --setup)
       local chromium=""
       for c in chromium chromium-browser google-chrome google-chrome-stable; do
@@ -474,14 +544,16 @@ cmd_cookie() {
       if [ -z "$chromium" ] && have flatpak && flatpak list 2>/dev/null | grep -q org.chromium.Chromium; then
         chromium="flatpak run org.chromium.Chromium"
       fi
-      [ -n "$chromium" ] || die "no Chromium-family browser found — use: frs.sh cookie --login"
+      [ -n "$chromium" ] || die "no Chromium-family browser found — use: frs cookie --import FILE"
+      say "creating the capture profile and opening gemini.google.com —"
+      say "sign in ONCE; this profile is what --capture renews later."
       $chromium --no-first-run --user-data-dir="$HOME/.config/frs/capture-profile" \
         --disable-features=DeviceBoundSessionCredentials --password-store=basic \
-        "https://gemini.google.com/app" && \
-        warn "after signing in: gsb --import-chrome acc1 --chrome-profile Default"
+        "https://gemini.google.com/app" \
+        && ok "capture profile signed in — test with: frs cookie --capture" \
+        || warn "sign-in window closed before completion — re-run: frs cookie --setup"
       ;;
-    --login) gsb --login acc1 && gsb --probe 2>&1 | tail -2 ;;
-    *) die "cookie [--setup|--login]" ;;
+    *) die "unknown cookie mode: $mode (see: frs cookie)" ;;
   esac
 }
 
