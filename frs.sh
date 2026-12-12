@@ -727,7 +727,11 @@ import json
 try: old = set(json.load(open('$STATE')).get('components', []))
 except Exception: old = set()
 print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
-  state_set '["agents"]' "$(python3 -c "import json;print(json.dumps('${agents[*]}'.split()))")" 2>/dev/null || true
+  # empty --agents = preserve the previously registered agents (a bare
+  # reinstall must not erase agent integrations)
+  if [ "${#agents[@]}" -gt 0 ]; then
+    state_set '["agents"]' "$(python3 -c "import json;print(json.dumps('${agents[*]}'.split()))")"
+  fi
   state_set '["ref"]' "\"$REF\""
   say ""
   say "install complete — next: frs.sh keys list · frs.sh cookie · frs.sh health"
