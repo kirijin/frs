@@ -1,13 +1,19 @@
 #!/bin/sh
 # install.sh — bootstrap for the Free-Redacted Stack.
 #   curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
-# Fetches frs.sh and executes it. FRS_BASE overrides the source URL
-# (default: raw.githubusercontent.com/<repo>/<ref>).
+# Fetches the repo tarball via codeload (LIVE — the raw.githubusercontent
+# CDN can serve a stale frs.sh for minutes after a push) and executes
+# frs.sh from it. FRS_REPO/FRS_REF override the source.
 set -eu
 REPO="${FRS_REPO:-kirijin/frs}"
 REF="${FRS_REF:-main}"
-BASE="${FRS_BASE:-https://raw.githubusercontent.com/${REPO}/${REF}}"
-tmp="$(mktemp)"
-curl -fsSL --retry 3 "${BASE}/frs.sh" -o "$tmp"
-[ -s "$tmp" ] || { echo "frs.sh fetch failed" >&2; rm -f "$tmp"; exit 1; }
-exec bash "$tmp" "$@"
+tmpd="$(mktemp -d)"
+curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}" -o "$tmpd/src.tgz"
+tar -xzf "$tmpd/src.tgz" -C "$tmpd"
+for f in "$tmpd"/*/frs.sh; do
+  [ -s "$f" ] || { echo "frs.sh not found in fetched tree (wrong ref?)" >&2; rm -rf "$tmpd"; exit 1; }
+  exec bash "$f" "$@"
+done
+echo "frs.sh not found in fetched tree (wrong ref?)" >&2
+rm -rf "$tmpd"
+exit 1
