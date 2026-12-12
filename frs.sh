@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # frs.sh — Free-Redacted Stack installer & manager (Linux / systemd).
-# Invocable directly:  curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
+# Entry:  curl -fsSL https://frs.cache-node.online | sh   (full stack; args passthrough)
 # All state in ~/.config/frs/state.json; canonical keys in ~/.config/frs/.env.
 set -Eeuo pipefail
 
@@ -648,6 +648,9 @@ cmd_install() {
   if [ "$pre_existing" -gt 0 ]; then
     if [ "$DRY_RUN" = "1" ]; then
       say "  DRY  would clean: stop+remove units, wipe stack dirs (keys/env preserved)"
+    elif [ "${FRS_ASSUME_YES:-0}" = "1" ]; then
+      clean_existing
+      FRS_ASSUME_YES=0   # consume: only the first clean is auto-yes'd
     elif [ "$CLEAN" = "1" ]; then
       clean_existing
     elif [ -t 0 ]; then

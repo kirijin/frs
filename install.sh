@@ -13,6 +13,11 @@ curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${RE
 TGZ_SIZE="$(wc -c < "$tmpd/src.tgz" | tr -d ' ')"
 [ "${TGZ_SIZE:-0}" -gt 10240 ] || { echo "fetched tarball too small (${TGZ_SIZE}B) — invalid download" >&2; rm -rf "$tmpd"; exit 1; }
 tar -xzf "$tmpd/src.tgz" -C "$tmpd"
+# bare `curl ... | sh` installs the full stack; args passthrough for
+# any other command (status, info, install --clean, ...)
+if [ $# -eq 0 ]; then
+  set -- install --components carrier,opencode,gsb
+fi
 found=""
 for f in "$tmpd"/*/frs.sh; do
   [ -s "$f" ] && { found="$f"; break; }
