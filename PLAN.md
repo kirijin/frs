@@ -526,3 +526,21 @@ menu?"
 - Demonstrated: the literal bare command on debian13 (16 OKs) and on
   the host (18 OKs, idempotent); 3/3 units, 69 models, gemini-web
   live after both.
+
+## Visual pass (2026-12-12, ae0ce62 base)
+
+"prettier + indicative + navigable, without breaking it":
+
+- tty-aware color helpers: bold-cyan step headers, green OK / yellow
+  WARN / red FAIL, dim summaries. Plain when piped or NO_COLOR set —
+  OK/WARN/FAIL tokens stay greppable in every mode.
+- versioned banner (frs v1.0.0 + tagline) on install and menu.
+- numbered component phases in install ([n/total] per component).
+- status: trailing "N/3 components active" dim summary.
+- menu: banner header, bold key numbers, two aligned columns, footer
+  hint — keys and order unchanged.
+- Verified: tty renders escapes (quoted), piped stays plain (cat -A),
+  battery 11 PASS / 0 FAIL / 2 SKIP, 3/3 units.
+- Sequencing lesson repeated ONE more time: the first tty test ran the
+  STAGED copy (pre-color pushed main) — commit+push BEFORE restaging
+  when testing uncommitted visual work.
