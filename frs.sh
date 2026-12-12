@@ -550,13 +550,15 @@ PYEOF
             | sort -rn | cut -f2- )
 }
 
-cookie_import_verified() { # $1=source $2=kind — backup, import, restart, probe, rollback
+cookie_import_verified() { # $1=source $2=kind — backup, import, restart, probe, rollback.
+  # Returns 0 on a VERIFIED session; 1 on failure (caller decides next step).
+  # No die here: the auto ladder and the manual loop each handle failure.
   local prev=0
   [ -f "$GSB_DIR/accounts/acc1.json" ] && { cp -a "$GSB_DIR/accounts/acc1.json" "$GSB_DIR/accounts/acc1.json.prev"; prev=1; }
   if [ "$2" = "json export" ]; then
-    gsb --import-cookie acc1 --cookie-file "$1" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed — file kept"; }
+    gsb --import-cookie acc1 --cookie-file "$1" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; fail "import failed — source kept"; return 1; }
   else
-    gsb --import-chrome acc1 --cookie-db "$1" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; die "import failed (encrypted DB? App-Bound Chrome cannot be read — use the extension export)"; }
+    gsb --import-chrome acc1 --cookie-db "$1" || { [ "$prev" = "1" ] && mv "$GSB_DIR/accounts/acc1.json.prev" "$GSB_DIR/accounts/acc1.json"; fail "import failed (encrypted DB? App-Bound Chrome cannot be read — use the extension export)"; return 1; }
   fi
   systemctl --user cat gemini-stealth-bridge >/dev/null 2>&1 && \
     { systemctl --user restart gemini-stealth-bridge 2>/dev/null || true; sleep 3; ok "gsb daemon restarted (account loaded)"; }
@@ -573,149 +575,28 @@ cookie_import_verified() { # $1=source $2=kind — backup, import, restart, prob
   return 0
 }
 
-cmd_cookie() {
-  # The gemini-web lane needs a signed-in Google session ("cookie").
-  # gsb stores it as accounts/acc1.json. Four ways to get there:
-  #   --login    interactive: gsb opens its OWN browser window, you sign
-  #              in to Google once, the session is saved. Needs a desktop.
-  #   --import F headless: export cookies from a browser that is signed
-  #              in to gemini.google.com (Cookie-Editor JSON or raw
-  #              header) and pass the file. Deleted after success.
-  #   --capture  renewal: reuse the signed-in capture profile via CDP
-  #              (gsb-capture); needs gsb-capture-setup done once.
-  #   --renew    the full chain: probe -> capture -> login.
-  local mode="${1:---auto}"
-  have gsb || die "gsb not installed — run: frs install --components gsb"
-  case "$mode" in
-    --help|help|guide)
-      cat <<'EOF'
-== cookie: give the gemini-web lane a Google session
-
-Why: gemini-web is driven by a real signed-in Google session. gsb saves
-that session once as accounts/acc1.json and renews it from there.
-
-Pick ONE (the first is semi-automatic):
-
-  frs cookie --auto
-      Finds the newest cookie export in ~/Downloads (Cookie-Editor
-      JSON) or a local browser cookie DB and imports it. Your only
-      manual act: click Export in the extension. The live account is
-      backed up and restored if the import fails verification.
-
-  frs cookie --login
-      A browser window opens (gsb's own isolated profile). Sign in to
-      Google with the account you want the lane to use. The session is
-      saved automatically. Needs a desktop session on this machine.
-
-  frs cookie --bridge
-      Desktop, one extra click, nothing to download: frs stages a tiny
-      unpacked extension; you load it once (Developer mode -> Load
-      unpacked) and click its icon — decrypted cookies go straight to
-      the local listener over 127.0.0.1. After the first load, renewals
-      are one click.
-
-  frs cookie --import FILE
-      Headless/VM path. On ANY desktop with a browser signed in to
-      gemini.google.com: export the cookies (Cookie-Editor extension ->
-      JSON, or a raw Cookie header), copy the file here, then run this.
-      The file is a LIVE credential — it is deleted after a successful
-      import (add --keep to retain it).
-
-  frs cookie --capture
-      Renewal when the lane starts failing: reuses the capture profile
-      (set up once with --setup) over CDP. No sign-in needed.
-
-  frs cookie --renew
-      The full renewal chain: probe -> capture -> login fallback.
-
-  frs cookie --setup
-      One-time: creates the capture profile and opens it for the first
-      sign-in (DBSC disabled so sessions are renewable).
-EOF
-      ;;
-    --login)
-      if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        die "no desktop session on this machine — use: frs cookie --import FILE (headless path; see: frs cookie)"
-      fi
-      say "launching gsb's isolated browser — sign in to Google in the window;"
-      say "the session is saved as acc1 automatically when you close it."
-      gsb --login acc1 && gsb --probe 2>&1 | tail -3
-      ;;
-    --import)
-      local f="${2:-}"
-      [ -n "$f" ] || die "usage: frs cookie --import FILE [--keep]  (Cookie-Editor JSON or raw Cookie header)"
-      [ -f "$f" ] || die "cookie file not found: $f"
-      say "importing session from $f into accounts/acc1 ..."
-      gsb --import-cookie acc1 --cookie-file "$f" || die "import failed — file kept for retry"
-      # the daemon loads accounts at start — a fresh import is invisible
-      # to the running lane until it restarts
-      systemctl --user cat gemini-stealth-bridge >/dev/null 2>&1 && \
-        { systemctl --user restart gemini-stealth-bridge 2>/dev/null || true; sleep 3; ok "gsb daemon restarted (account loaded)"; }
-      gsb --probe 2>&1 | tail -3
-      case "${3:-}" in
-        --keep) ok "cookie file KEPT (--keep)" ;;
-        *) rm -f -- "$f" && ok "cookie file deleted (live credential — do not keep it around)" ;;
-      esac
-      ;;
-    --auto|"")
-      # bare `frs cookie` = the automatic ladder, least manual effort first:
-      # lane healthy? -> capture-profile CDP -> Downloads export -> browser
-      # DBs -> gsb-renew chain -> guide. Each step only runs if the previous
-      # could not fix the lane.
-      if cookie_lane_healthy; then
-        ok "gemini-web lane already working — nothing to do (quota: frs health)"
-        return
-      fi
-      say "gemini-web lane needs a session — trying the automatic ladder:"
-      if [ -d "$HOME/.config/frs/capture-profile" ]; then
-        say "  [1/4] capture-profile renewal (CDP, no sign-in needed)..."
-        gsb-capture >/dev/null 2>&1 && { gsb --probe 2>&1 | tail -2; ok "renewed via capture profile"; return; }
-        say "  ${C_DIM}capture profile not signed in — skipping${C_X}"
-      fi
-      find_cookie_source
-      if [ -n "$CK_SOURCE" ]; then
-        say "  [2/4] found $CK_KIND: $CK_SOURCE"
-        cookie_import_verified "$CK_SOURCE" "$CK_KIND" && { ok "session imported"; return; }
-      else
-        say "  [2/4] ${C_DIM}no cookie export in ~/Downloads, no readable browser DB${C_X}"
-      fi
-      say "  [3/4] gsb-renew chain (probe -> capture -> login)..."
-      gsb-renew 2>&1 | tail -4
-      cookie_lane_healthy && { ok "lane fixed by the renew chain"; return; }
-      say "  [4/4] automation exhausted — manual paths:"
-      sed -n '/Pick ONE/,/DBSC disabled so sessions are renewable)/p' <(bash "$0" cookie --help) | head -20
-      ;;
-    --bridge)
-      # Developer-mode unpacked extension hands DECRYPTED cookies to a
-      # one-shot loopback listener — the extension-equivalent path with
-      # no store, no downloads folder, no paths to type. Hardcoded
-      # 127.0.0.1 target; one click in the popup.
-      local bport="${FRS_BRIDGE_PORT:-8765}"
-      local btime="${FRS_BRIDGE_TIMEOUT:-300}"
-      [ -t 0 ] || die "no tty — --bridge is interactive (load the bridge extension, click Send). Headless: use --import FILE or --auto"
-      local src="$CACHE/src/stack/frs-cookie-bridge"
-      local dst="$HOME/.config/frs/cookie-bridge"
-      [ -d "$src" ] || die "bridge extension not found in the fetched tree"
-      rm -rf "$dst"; mkdir -p "$dst"
-      cp "$src/manifest.json" "$src/popup.html" "$src/popup.js" "$dst/"
-      ok "bridge extension staged: $dst"
-      local chromium=""
-      for c in chromium chromium-browser google-chrome google-chrome-stable; do
-        have "$c" && chromium="$c" && break
-      done
-      if [ -n "$chromium" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        $chromium "chrome://extensions" >/dev/null 2>&1 &
-      fi
-      cat <<EOF
-Two steps in the browser:
-  1. chrome://extensions -> Developer mode (top-right) -> ON
-  2. Load unpacked -> select: $dst
-     (already loaded once? skip step 1-2 — just click the frs icon)
-Then click the frs icon -> "Send google.com cookies to frs".
-Listener: 127.0.0.1:$bport, waiting up to ${btime}s...
-EOF
-      local recv; recv="$(mktemp)"
-      python3 - "$bport" "$btime" "$recv" <<'PYEOF' & wait $!
+cookie_bridge_step() { # temporary unpacked extension + one-shot loopback listener.
+  # Deploys in the background, opens the browser, waits for one click.
+  # Leaves no traces: the staged dir is removed after the run.
+  local bport="${FRS_BRIDGE_PORT:-8765}"
+  local btime="${FRS_BRIDGE_TIMEOUT:-180}"
+  local src="$CACHE/src/stack/frs-cookie-bridge"
+  local dst; dst="$(mktemp -d /tmp/frs-cookie-bridge.XXXXXX)"
+  cp "$CACHE/src/stack/frs-cookie-bridge/manifest.json" \
+     "$CACHE/src/stack/frs-cookie-bridge/popup.html" \
+     "$CACHE/src/stack/frs-cookie-bridge/popup.js" "$dst/" || { rm -rf "$dst"; return 1; }
+  ok "temporary bridge extension staged: $dst"
+  local chromium=""
+  for c in chromium chromium-browser google-chrome google-chrome-stable; do
+    have "$c" && chromium="$c" && break
+  done
+  [ -n "$chromium" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] \
+    && $chromium "chrome://extensions" >/dev/null 2>&1 &
+  say "  in the browser: Developer mode (top-right) -> Load unpacked -> select:"
+  say "    $dst"
+  say "  then click the frs icon -> Send. Listening on 127.0.0.1:$bport for ${btime}s..."
+  local recv; recv="$(mktemp)"
+  python3 - "$bport" "$btime" "$recv" <<'PYEOF' & wait $!
 import http.server, sys, os, threading
 port, wait, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 class H(http.server.BaseHTTPRequestHandler):
@@ -729,44 +610,146 @@ srv.timeout = wait
 t = threading.Thread(target=srv.handle_request, daemon=True); t.start(); t.join(wait)
 sys.exit(0 if os.path.exists(out) else 42)
 PYEOF
-      local brc=$?
-      [ $brc = 0 ] || die "listener timed out (${btime}s) — nothing received. Load the extension (steps above), click Send, then re-run: frs cookie --bridge"
-      local n; n="$(python3 - "$recv" <<'PYEOF' 2>/dev/null
-import json, sys
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-g = [e for e in data if "google" in str(e.get("domain", "")) and e.get("name") and e.get("value")]
-print(len(g)); sys.exit(0 if g else 1)
-PYEOF
-)" || die "payload had no google cookies — sign in to gemini.google.com in this profile first"
-      say "received $n google cookies — importing + verifying..."
-      cookie_import_verified "$recv" "json export" && ok "done — lane check: frs health"
-      ;;
-    --capture)
-      say "renewing via the capture profile (CDP, DBSC disabled)..."
-      gsb-capture && gsb --probe 2>&1 | tail -3 || die "capture failed — is the capture profile signed in? (see: frs cookie --setup)"
-      ;;
-    --renew)
-      gsb-renew 2>&1 | tail -8
-      ;;
-    --setup)
-      local chromium=""
-      for c in chromium chromium-browser google-chrome google-chrome-stable; do
-        have "$c" && chromium="$c" && break
-      done
-      if [ -z "$chromium" ] && have flatpak && flatpak list 2>/dev/null | grep -q org.chromium.Chromium; then
-        chromium="flatpak run org.chromium.Chromium"
-      fi
-      [ -n "$chromium" ] || die "no Chromium-family browser found — use: frs cookie --import FILE"
-      say "creating the capture profile and opening gemini.google.com —"
-      say "sign in ONCE; this profile is what --capture renews later."
-      $chromium --no-first-run --user-data-dir="$HOME/.config/frs/capture-profile" \
-        --disable-features=DeviceBoundSessionCredentials --password-store=basic \
-        "https://gemini.google.com/app" \
-        && ok "capture profile signed in — test with: frs cookie --capture" \
-        || warn "sign-in window closed before completion — re-run: frs cookie --setup"
-      ;;
-    *) die "unknown cookie mode: $mode (see: frs cookie)" ;;
+  local brc=$?
+  rm -rf "$dst"   # no traces: the temp extension dir goes away after the run
+  [ $brc = 0 ] || { fail "nothing received within ${btime}s"; return 1; }
+  cookie_import_verified "$recv" "json export" && ok "bridge import verified" || return 1
+}
+
+cookie_capture_setup_step() { # one-time: create + sign in to the capture profile
+  local chromium=""
+  for c in chromium chromium-browser google-chrome google-chrome-stable; do
+    have "$c" && chromium="$c" && break
+  done
+  [ -n "$chromium" ] || { fail "no Chromium-family browser for the capture profile"; return 1; }
+  say "  one-time: opening the capture profile browser — sign in to Google ONCE."
+  say "  (DBSC is disabled in this profile, so sessions renew without prompts.)"
+  $chromium --no-first-run --user-data-dir="$HOME/.config/frs/capture-profile" \
+    --disable-features=DeviceBoundSessionCredentials --password-store=basic \
+    "https://gemini.google.com/app" \
+    && ok "capture profile signed in" || { fail "sign-in window closed before completion"; return 1; }
+}
+
+cookie_capture_step() { # renewal via the capture profile over CDP
+  gsb-capture >/dev/null 2>&1 || { fail "capture profile not signed in (renewal needs: frs cookie — it will offer the one-time setup)"; return 1; }
+  gsb --probe >/dev/null 2>&1 || { fail "capture renewal did not verify"; return 1; }
+  gsb --probe 2>&1 | tail -2
+  ok "renewed via capture profile"
+}
+
+cookie_login_step() { # gsb's own isolated browser sign-in (desktop)
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || { fail "no desktop session — sign-in needs a browser window"; return 1; }
+  say "  opening gsb's isolated browser — sign in to Google; the session saves as acc1."
+  gsb --login acc1 && gsb --probe >/dev/null 2>&1 || { fail "sign-in did not complete"; return 1; }
+  gsb --probe 2>&1 | tail -2
+  ok "session created via login"
+}
+
+cookie_manual_mode() { # --manual: instructions + waits for correct input
+  local attempt=0
+  while [ $attempt -lt 3 ]; do
+    attempt=$((attempt+1))
+    say ""
+    say "manual fallback, attempt $attempt/3 — give me the google.com session ONE of these ways:"
+    say "  a) click Export in a cookie extension (Cookie-Editor) on a browser signed"
+    say "     in to gemini.google.com, save the JSON, and enter its PATH here"
+    say "  b) paste the raw Cookie header or the Cookie-Editor JSON, then Ctrl-D"
+    printf "input (path or paste, Ctrl-D to finish): "
+    local raw; raw="$(cat 2>/dev/null)" || raw=""
+    local src=""; local kind=""
+    if [ -n "$raw" ] && [ "$(printf '%s\n' "$raw" | wc -l)" = 1 ] && [ -f "$(printf '%s' "$raw" | tr -d ' ')" ]; then
+      src="$(printf '%s' "$raw" | tr -d ' ')"; kind="json export"
+    elif [ -n "$raw" ]; then
+      src="$(mktemp)"; printf '%s\n' "$raw" > "$src"; kind="json export"
+    else
+      warn "empty input"; continue
+    fi
+    if cookie_import_verified "$src" "json export"; then
+      [ "$kind" = "json export" ] && [ -f "$src" ] && { rm -f -- "$src"; ok "source removed (live credential)"; }
+      ok "done — lane check: frs health"
+      return 0
+    fi
+    say "  (that input did not verify — try again or Ctrl-C to abort)"
+  done
+  fail "3 failed attempts — see: frs cookie (auto tries everything first)"
+  return 1
+}
+
+cmd_cookie() {
+  # TWO surface options:
+  #   frs cookie           run the automatic sequence (default)
+  #   frs cookie --manual  instructions + waits for correct input
+  have gsb || die "gsb not installed — run: frs install --components gsb"
+  local mode="auto"
+  case "${1:-}" in
+    ""|auto) : ;;
+    --manual|manual) mode="manual" ;;
+    -h|--help)
+      cat <<'EOF'
+frs cookie — gemini-web lane session, two ways:
+
+  frs cookie            AUTOMATIC (default): tries, in order — capture
+                        profile renewal (and its one-time setup), the
+                        bridge extension (temporary, one click, no
+                        traces), a fresh cookie export in ~/Downloads,
+                        local browser cookie DBs, gsb's own sign-in.
+                        Stops at the first step that fixes the lane.
+
+  frs cookie --manual   Guided fallback: prints what to do (cookie
+                        extension export / raw Cookie header), waits
+                        for your paste or a file path, verifies, and
+                        re-asks until the session is correct.
+EOF
+      exit 0 ;;
+    *) die "unknown cookie mode: $1 (only the default and --manual exist)" ;;
   esac
+
+  if [ "$mode" = "manual" ]; then
+    cookie_manual_mode
+    return
+  fi
+  if cookie_lane_healthy; then
+    ok "gemini-web lane already working — nothing to do (quota: frs health)"
+    return 0
+  fi
+  say "gemini-web lane needs a session — running the automatic sequence:"
+
+  # [1] capture profile: renewal, or first-time setup + renewal
+  if [ -d "$HOME/.config/frs/capture-profile" ]; then
+    say " [1/5] capture-profile renewal (CDP, no sign-in needed)..."
+    cookie_capture_step && { ok "lane fixed via capture profile"; return 0; }
+  fi
+  # [2] bridge: temporary extension, one click in the browser
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    say " [2/5] bridge extension (temporary, one click in the browser)..."
+    cookie_bridge_step && { ok "lane fixed via bridge"; return 0; }
+  fi
+  # [3] fresh cookie export in ~/Downloads
+  say " [3/5] cookie export in ~/Downloads..."
+  find_cookie_source
+  if [ -n "$CK_SOURCE" ] && [ "$CK_KIND" = "json export" ]; then
+    say "  found: $CK_SOURCE"
+    cookie_import_verified "$CK_SOURCE" "$CK_KIND" && { ok "lane fixed via exported cookies"; return 0; }
+  else
+    say "  ${C_DIM}no fresh export found${C_X}"
+  fi
+  # [4] browser cookie DBs (readable schemes only)
+  say " [4/5] local browser cookie DBs..."
+  find_cookie_source >/dev/null 2>&1
+  if [ -n "$CK_SOURCE" ] && [ "$CK_KIND" = "browser db" ]; then
+    say "  found: $CK_SOURCE"
+    cookie_import_verified "$CK_SOURCE" "$CK_KIND" && { ok "lane fixed via browser DB"; return 0; }
+  else
+    say "  ${C_DIM}no readable browser DB${C_X}"
+  fi
+  # [5] gsb's own isolated-browser sign-in (desktop)
+  say " [5/5] gsb isolated-browser sign-in..."
+  cookie_login_step && { ok "lane fixed via sign-in"; return 0; }
+
+  # exhausted -> the guided fallback, which waits for correct input
+  say ""
+  say "automatic sequence exhausted. Falling back to the guided manual mode:"
+  cookie_manual_mode
 }
 
 detect_existing() { # prints + warns about pre-existing stack artifacts; rc = count
