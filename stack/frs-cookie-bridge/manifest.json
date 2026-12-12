@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "frs cookie bridge",
+  "version": "1.0.0",
+  "description": "One click: send this browser's google.com cookies to the local frs stack (127.0.0.1 only, nothing leaves the machine).",
+  "permissions": ["cookies"],
+  "host_permissions": ["*://*.google.com/*", "http://127.0.0.1/*", "http://localhost/*"],
+  "action": { "default_popup": "popup.html", "default_title": "frs cookie bridge" }
+}

@@ -607,6 +607,13 @@ Pick ONE (the first is semi-automatic):
       Google with the account you want the lane to use. The session is
       saved automatically. Needs a desktop session on this machine.
 
+  frs cookie --bridge
+      Desktop, one extra click, nothing to download: frs stages a tiny
+      unpacked extension; you load it once (Developer mode -> Load
+      unpacked) and click its icon — decrypted cookies go straight to
+      the local listener over 127.0.0.1. After the first load, renewals
+      are one click.
+
   frs cookie --import FILE
       Headless/VM path. On ANY desktop with a browser signed in to
       gemini.google.com: export the cookies (Cookie-Editor extension ->
@@ -677,6 +684,62 @@ EOF
       cookie_lane_healthy && { ok "lane fixed by the renew chain"; return; }
       say "  [4/4] automation exhausted — manual paths:"
       sed -n '/Pick ONE/,/DBSC disabled so sessions are renewable)/p' <(bash "$0" cookie --help) | head -20
+      ;;
+    --bridge)
+      # Developer-mode unpacked extension hands DECRYPTED cookies to a
+      # one-shot loopback listener — the extension-equivalent path with
+      # no store, no downloads folder, no paths to type. Hardcoded
+      # 127.0.0.1 target; one click in the popup.
+      local bport="${FRS_BRIDGE_PORT:-8765}"
+      local btime="${FRS_BRIDGE_TIMEOUT:-300}"
+      [ -t 0 ] || die "no tty — --bridge is interactive (load the bridge extension, click Send). Headless: use --import FILE or --auto"
+      local src="$CACHE/src/stack/frs-cookie-bridge"
+      local dst="$HOME/.config/frs/cookie-bridge"
+      [ -d "$src" ] || die "bridge extension not found in the fetched tree"
+      rm -rf "$dst"; mkdir -p "$dst"
+      cp "$src/manifest.json" "$src/popup.html" "$src/popup.js" "$dst/"
+      ok "bridge extension staged: $dst"
+      local chromium=""
+      for c in chromium chromium-browser google-chrome google-chrome-stable; do
+        have "$c" && chromium="$c" && break
+      done
+      if [ -n "$chromium" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        $chromium "chrome://extensions" >/dev/null 2>&1 &
+      fi
+      cat <<EOF
+Two steps in the browser:
+  1. chrome://extensions -> Developer mode (top-right) -> ON
+  2. Load unpacked -> select: $dst
+     (already loaded once? skip step 1-2 — just click the frs icon)
+Then click the frs icon -> "Send google.com cookies to frs".
+Listener: 127.0.0.1:$bport, waiting up to ${btime}s...
+EOF
+      local recv; recv="$(mktemp)"
+      python3 - "$bport" "$btime" "$recv" <<'PYEOF' & wait $!
+import http.server, sys, os, threading
+port, wait, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("content-length", 0)))
+        open(out, "wb").write(body)
+        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+srv.timeout = wait
+t = threading.Thread(target=srv.handle_request, daemon=True); t.start(); t.join(wait)
+sys.exit(0 if os.path.exists(out) else 42)
+PYEOF
+      local brc=$?
+      [ $brc = 0 ] || die "listener timed out (${btime}s) — nothing received. Load the extension (steps above), click Send, then re-run: frs cookie --bridge"
+      local n; n="$(python3 - "$recv" <<'PYEOF' 2>/dev/null
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+g = [e for e in data if "google" in str(e.get("domain", "")) and e.get("name") and e.get("value")]
+print(len(g)); sys.exit(0 if g else 1)
+PYEOF
+)" || die "payload had no google cookies — sign in to gemini.google.com in this profile first"
+      say "received $n google cookies — importing + verifying..."
+      cookie_import_verified "$recv" "json export" && ok "done — lane check: frs health"
       ;;
     --capture)
       say "renewing via the capture profile (CDP, DBSC disabled)..."
