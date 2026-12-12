@@ -6,9 +6,20 @@
 # CDN can serve a stale tree for minutes after a push) and executes
 # the frs CLI from it. FRS_REPO/FRS_REF override the source.
 set -eu
+# named prereqs BEFORE any fetch: a curl-less or bash-less box should not
+# pay for the download to learn the bad news
+command -v curl >/dev/null 2>&1 || {
+  echo "curl not found — install.sh fetches the stack with curl (install it with your package manager)" >&2
+  exit 1
+}
+command -v bash >/dev/null 2>&1 || {
+  echo "bash not found — the frs CLI needs bash (install it with your package manager)" >&2
+  exit 1
+}
 REPO="${FRS_REPO:-kirijin/frs}"
 REF="${FRS_REF:-main}"
 tmpd="$(mktemp -d)"
+trap 'rm -rf "$tmpd"' EXIT HUP INT TERM
 curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}" -o "$tmpd/src.tgz"
 TGZ_SIZE="$(wc -c < "$tmpd/src.tgz" | tr -d ' ')"
 [ "${TGZ_SIZE:-0}" -gt 10240 ] || { echo "fetched tarball too small (${TGZ_SIZE}B) — invalid download" >&2; rm -rf "$tmpd"; exit 1; }
@@ -21,14 +32,7 @@ for f in "$tmpd"/*/frs; do
 done
 if [ -z "$found" ]; then
   echo "frs not found in fetched tree (wrong ref?)" >&2
-  rm -rf "$tmpd"; exit 1
+  exit 1
 fi
-# the frs CLI is a bash script — name the missing prereq, never a raw error
-command -v bash >/dev/null 2>&1 || {
-  echo "bash not found — the frs CLI needs bash (install it with your package manager)" >&2
-  rm -rf "$tmpd"; exit 1
-}
 bash "$found" "$@"
-rc=$?
-rm -rf "$tmpd"
-exit $rc
+exit $?

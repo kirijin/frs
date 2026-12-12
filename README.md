@@ -110,9 +110,6 @@ Outlined and designed, not fully polished yet — in the order they land:
 - **macOS installer** — a dedicated `frs-mac.sh` (launchd equivalents
   of the three user units). Groundwork: `deploy/PLATFORMS.md` matrix;
   the dispatch pattern is proven in the mark-dawn installer family.
-- **Cookie renewal UX** — `--capture` / `--renew` work, but the
-  capture-profile first-run flow (`--setup` → sign in once → renewals
-  without prompts) deserves a smoother guided path.
 - **AA Intelligence Index (`II-`) lane** — code is ready and gated on
   an API key, but Artificial Analysis currently serves the models
   list to Pro subscriptions only (403 measured). Waits on upstream

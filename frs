@@ -116,6 +116,11 @@ env_init() {
 }
 
 env_upsert() { # env_upsert KEY VALUE (value may be empty string)
+  [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid key name: $1"
+  case "$2" in
+    *[[:space:]\"\']*)
+      die "invalid value for $1 — whitespace and quotes cannot be written safely (is the key an API key?)" ;;
+  esac
   [ "$DRY_RUN" = "1" ] && { say "  DRY  env $1=<hidden>"; return; }
   touch "$ENVF"; chmod 600 "$ENVF"
   if grep -q "^$1=" "$ENVF"; then
@@ -496,6 +501,7 @@ keys_import_file() { # $1=file $2=apiish(0/1) -> imports KEY=VALUE lines not alr
     k="${line%%=*}"; v="${line#*=}"
     k="$(printf '%s' "$k" | tr -d ' ')"; v="${v# }"
     [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    case "$v" in *[[:space:]\"\']*) warn "skipped $k — value contains whitespace/quotes"; continue;; esac
     considered=$((considered+1))
     if [ "$apiish" = "1" ] && ! keys_apiish "$k"; then continue; fi
     if grep -q "^$k=" "$ENVF"; then skipped=$((skipped+1)); continue; fi
@@ -517,6 +523,13 @@ keys_scan_and_import() { # scan generic locations, import API-ish keys not yet p
   done
   [ "$total_imported" -gt 0 ] && ok "scan total: $total_imported key(s) imported into the canonical env"
   return 0
+}
+
+keys_resync() { # re-run env distribution after a canonical mutation
+  local saved; saved="$(python3 -c "import json;print(','.join(json.load(open('$STATE')).get('agents',[])))" 2>/dev/null || true)"
+  local IFS=','
+  # shellcheck disable=SC2086  # agent names are simple words
+  env_agents $saved
 }
 
 cmd_keys() {
@@ -547,6 +560,7 @@ EOF
       [ -n "${1:-}" ] || die "usage: frs keys add KEY=VALUE"
       env_upsert "${1%%=*}" "${1#*=}"
       ok "key ${1%%=*} written to canonical env"
+      keys_resync
       systemctl --user cat redact-proxy >/dev/null 2>&1 && \
         { systemctl --user restart redact-proxy 2>/dev/null || true; ok "carrier restarted"; }
       ;;
@@ -554,6 +568,7 @@ EOF
       [ -n "${1:-}" ] || die "usage: frs keys remove NAME"
       [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid key name: $1"
       [ "$DRY_RUN" = "1" ] || sed -i "/^$1=/d" "$ENVF"
+      keys_resync
       ok "key $1 removed"
       ;;
     import)
@@ -563,6 +578,7 @@ EOF
         say "scanning generic env locations (importing API-ish keys only):"
         keys_scan_and_import
       fi
+      keys_resync
       ;;
     *) die "keys list|add K=V|remove NAME|import [FILE]" ;;
   esac
