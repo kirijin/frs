@@ -10,10 +10,15 @@ REF="${FRS_REF:-main}"
 tmpd="$(mktemp -d)"
 curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}" -o "$tmpd/src.tgz"
 tar -xzf "$tmpd/src.tgz" -C "$tmpd"
+found=""
 for f in "$tmpd"/*/frs.sh; do
-  [ -s "$f" ] || { echo "frs.sh not found in fetched tree (wrong ref?)" >&2; rm -rf "$tmpd"; exit 1; }
-  exec bash "$f" "$@"
+  [ -s "$f" ] && { found="$f"; break; }
 done
-echo "frs.sh not found in fetched tree (wrong ref?)" >&2
+if [ -z "$found" ]; then
+  echo "frs.sh not found in fetched tree (wrong ref?)" >&2
+  rm -rf "$tmpd"; exit 1
+fi
+bash "$found" "$@"
+rc=$?
 rm -rf "$tmpd"
-exit 1
+exit $rc
