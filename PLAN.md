@@ -654,3 +654,32 @@ into the running daily browser. Shipped:
   chrome.cookies click itself — needs the user to Load unpacked once.
 - No-tty guard: --bridge is interactive by definition; headless falls
   to --import/--auto with a named message.
+
+## cookie surface consolidation (2026-12-12, b6edc52 base)
+
+Owner: "too many options is noise — only two: auto (default) and
+manual (fallback). Can auto deploy the temp extension in background,
+run, and import, leaving no traces?"
+
+- Surface is now EXACTLY two: `frs cookie` (automatic) and
+  `frs cookie --manual` (guided fallback). --setup/--capture/--renew/
+  --login/--bridge/--auto flags folded into the ladder as internal
+  steps; `--help` remains as documentation.
+- Auto sequence (each step a function, first success wins):
+  [1] capture renewal (profile exists) or one-time setup (opens the
+      capture browser, sign in once, DBSC off — durable renewals after)
+  [2] bridge: temp extension staged to a mktemp dir (rm -rf'd after —
+      no traces), browser opened, one-click POST to the loopback
+      listener
+  [3] newest cookie export in ~/Downloads
+  [4] readable browser cookie DBs
+  [5] gsb isolated-browser sign-in
+  then: guided manual mode.
+- --manual: instructions + 3-attempt wait-for-correct-input loop
+  (paste JSON/header until Ctrl-D, or a file path); per-attempt
+  validation reasons; helpers return codes (die removed from the
+  import path so the ladder/manual decide).
+- Verified: healthy short-circuit; --manual loop with invalid input
+  (2 fails + reason, attempt counter, final FAIL); --help; unknown
+  mode -> named error; shellcheck clean; lane untouched (gemini-web
+  live, 3/3 units).
