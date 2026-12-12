@@ -311,3 +311,28 @@ each imagined outcome verified against code or probed live.
 - Residual risks (open, by direction): client headers other than
   Authorization pass through (loopback mitigates); REF=main mutable
   (FRS_REF opts out); test_ordering REDSRC tests the installed copy.
+
+## Residual-risk round (2026-12-12, de6c453 base)
+
+Owner approved all three residual items:
+
+- Header scrub: _outbound_headers() — User-Agent neutralized to
+  redactproxy/1.0, Cookie / X-Forwarded-* / Forwarded / X-Real-Ip
+  dropped, Authorization swapped per lane key (keyless lanes keep
+  client auth, contract unchanged), innocuous headers kept. Demo:
+  unit probe on the installed module (assertions quoted) + carrier
+  restart + fleet intact. Satellites already terminate identity
+  (their own mimicked requests) — this closes the direct-API-lane
+  surface.
+- Resolved-commit provenance: fetch_stack records the resolved HEAD
+  sha via git ls-remote into state.json; fetch OK line and `status`
+  show "commit <sha8> (ref main)". Rollback = FRS_REF=<sha>. No hash
+  pinning (rot lesson); tag v1.0 when stable. Demo: fetch line +
+  status line quoted.
+- Gate halt: install_carrier stages redactproxy.py.new, compiles the
+  STAGED copy, swaps, runs the ordering regression, and on failure
+  rolls back to the previous file and returns WITHOUT writing the
+  unit or restarting — broken code can no longer go live on a FAIL
+  line. Demo: sabotage tree via FRS_LOCAL -> "FAIL staged proxy does
+  not compile — keeping previous version live", installed hash
+  unchanged, 68 models still served.

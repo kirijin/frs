@@ -42,6 +42,7 @@ step() { printf '\n== %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 DRY_RUN=0; FAILURES=0
+RESOLVED_SHA=""
 CLEAN=0
 if [ "${1:-}" = "--dry-run" ]; then DRY_RUN=1; shift; fi
 dry() { if [ "$DRY_RUN" = "1" ]; then say "  DRY  $*"; else "$@"; fi; }
@@ -73,6 +74,7 @@ fetch_stack() { # stack sources -> $CACHE/src
     return
   fi
   local repo="${FRS_REPO:-$REPO_DEFAULT}"   # N3: honor the same override install.sh honors
+  RESOLVED_SHA="$(git ls-remote "https://github.com/${repo}.git" "refs/heads/${REF}" 2>/dev/null | awk '{print $1}')"
   local url="https://codeload.github.com/${repo}/tar.gz/refs/heads/${REF}"
   mkdir -p "$CACHE"
   curl -fsSL --retry 3 --retry-delay 2 -o "$CACHE/stack.tar.gz" "$url" \
@@ -80,7 +82,7 @@ fetch_stack() { # stack sources -> $CACHE/src
   rm -rf "$CACHE/src"; mkdir -p "$CACHE/src"
   tar -xzf "$CACHE/stack.tar.gz" -C "$CACHE/src" --strip-components=1
   [ -f "$CACHE/src/frs.sh" ] || die "fetched tree has no frs.sh — wrong ref?"
-  ok "stack sources fetched (ref $REF)"
+  ok "stack sources fetched (ref $REF${RESOLVED_SHA:+, commit ${RESOLVED_SHA:0:8}})"
 }
 
 # ---------------------------------------------------------------- env strategy
@@ -175,7 +177,7 @@ install_carrier() {
   step "carrier: redact-proxy (:${PORT_CARRIER})"
   have python3 || { fail "python3 missing"; return; }
   mkdir -p "$CARRIER_DIR"
-  cp "$CACHE/src/stack/redactproxy.py" "$CARRIER_DIR/"
+  cp "$CACHE/src/stack/redactproxy.py" "$CARRIER_DIR/redactproxy.py.new"
   cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/smoke.py" 2>/dev/null || {
     mkdir -p "$CARRIER_DIR/scripts"; cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/"; }
   cp "$CACHE/src/stack/test_ordering.py" "$CARRIER_DIR/" 2>/dev/null || true
@@ -183,9 +185,22 @@ install_carrier() {
   cp "$CACHE/src/stack/templates/"*.json "$CARRIER_DIR/"
   # canonical env must exist before first start (REDACT_DOTENV points at it)
   env_init
-  python3 -m py_compile "$CARRIER_DIR/redactproxy.py" && ok "proxy compiles"
-  ( cd "$CARRIER_DIR" && python3 test_ordering.py >/dev/null 2>&1 ) \
-    && ok "fleet-order regression passes" || fail "ordering regression failed"
+  # gates run against the STAGED copy; on failure the previous version
+  # stays live (the running process holds the old code in memory)
+  python3 -m py_compile "$CARRIER_DIR/redactproxy.py.new" \
+    || { fail "staged proxy does not compile — keeping previous version live"; rm -f "$CARRIER_DIR/redactproxy.py.new"; return; }
+  ok "staged proxy compiles"
+  local prev=0
+  [ -f "$CARRIER_DIR/redactproxy.py" ] && { mv "$CARRIER_DIR/redactproxy.py" "$CARRIER_DIR/redactproxy.py.prev"; prev=1; }
+  mv "$CARRIER_DIR/redactproxy.py.new" "$CARRIER_DIR/redactproxy.py"
+  if ! ( cd "$CARRIER_DIR" && python3 test_ordering.py >/dev/null 2>&1 ); then
+    fail "ordering regression failed — previous version kept live"
+    rm -f "$CARRIER_DIR/redactproxy.py"
+    [ "$prev" = "1" ] && mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
+    return
+  fi
+  rm -f "$CARRIER_DIR/redactproxy.py.prev"
+  ok "fleet-order regression passes"
   ensure_unit_dir
   local unit="$UNIT_DIR/redact-proxy.service"
   cat > "$unit" <<EOF
@@ -364,6 +379,8 @@ cmd_status() {
   local n; n=$(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=' "$ENVF" 2>/dev/null || true); n=${n:-0}
   [ -f "$ENVF" ] && ok "env: $ENVF ($n keys)" || warn "env: not initialised"
   grep -q "^# >>> frs" "$HOME/.hermes/.env" 2>/dev/null && ok "hermes .env carries frs block" || true
+  local rc; rc="$(state_get '["resolved_commit"]' '' | tr -d '"')"
+  [ -n "$rc" ] && ok "sources: commit ${rc:0:8} (ref $(state_get '["ref"]' main | tr -d '"'))" || true
 }
 
 cmd_health() {
@@ -541,6 +558,7 @@ cmd_install() {
   fi
   fetch_stack
   env_init
+  [ -n "$RESOLVED_SHA" ] && state_set '["resolved_commit"]' "\"$RESOLVED_SHA\"" || true
   # B5: user units stop at logout without linger — the fresh-SSH-box trap
   if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != "yes" ]; then
     loginctl enable-linger 2>/dev/null && ok "linger enabled (units survive logout/reboot)" \

@@ -642,6 +642,28 @@ def audit(upstream_path, hits, req_len, status, body=b"", attempt=1):
         pass  # audit is best-effort; never break the request
 
 
+def _outbound_headers(client_headers, route, mid):
+    """Headers for the upstream request — header-level identity scrub to
+    match the body contract: User-Agent neutralized, forwarding/cookie
+    families dropped (nothing local about the client should traverse),
+    Authorization swapped for the lane key when one is configured."""
+    out = []
+    for k, v in client_headers:
+        lk = k.lower()
+        if lk in HOP_HEADERS:
+            continue
+        if lk == "user-agent":
+            out.append(("User-Agent", "redactproxy/1.0"))
+            continue
+        if lk == "cookie" or lk.startswith("x-forwarded-") \
+                or lk in ("forwarded", "x-real-ip"):
+            continue
+        if lk == "authorization" and mid and ROUTE_KEYS.get(route, ""):
+            v = "Bearer " + ROUTE_KEYS[route]
+        out.append((k, v))
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -737,11 +759,7 @@ class Handler(BaseHTTPRequestHandler):
             base = ROUTES.get(route, route)  # name -> target; URLs pass through
             url = base.rstrip("/") + rest
             req = urllib.request.Request(url, data=b2 or None, method=method)
-            for k, v in self.headers.items():
-                if k.lower() in HOP_HEADERS:
-                    continue
-                if k.lower() == "authorization" and mid and ROUTE_KEYS.get(route, ""):
-                    v = "Bearer " + ROUTE_KEYS[route]
+            for k, v in _outbound_headers(self.headers.items(), route, mid):
                 req.add_header(k, v)
             try:
                 with urllib.request.urlopen(req, timeout=300) as resp:
