@@ -704,3 +704,30 @@ submenu for manual path/variable input?"
   lane-required names verified present); explicit FILE import +18;
   debian13 + fedora43 scanned post-key-copy (0 added — already
   fully keyed, correct); host battery unchanged (11 PASS).
+
+## Backup/restore symmetry round (2026-12-12, dba2774 base)
+
+Owner rule: "if it backs smth up before install, it must restore
+backups before uninstalling."
+
+- INCIDENT, owned: while demonstrating the accounts-restore, my test
+  sequence DESTROYED the live gsb account (acc1.json) — the first
+  attempt stashed it, the restore misfired (block placed before
+  install_gsb; cp without mkdir), and the cleanup deleted the only
+  copy. The Google session in the owner's browser is intact —
+  recovery is one command: `frs cookie --auto` (fresh export) or
+  `frs cookie --login`. The --bridge/--auto test fakes were
+  intentionally rejected by gsb's own validation; the loss was the
+  demo cleanup, not code.
+- A: install now RESTORES the gsb accounts stash (newest
+  gsb-accounts.clean-* -> ~/.gemini-stealth-bridge/accounts/, with
+  mkdir -p — the original cp failed silently on a missing target
+  dir). Placed AFTER the component loop (first attempt landed before
+  install_gsb and never ran).
+- B: uninstall RESTORES the agent's pre-frs .env: oldest frs-backup
+  as the base + re-appends any keys the agent gained afterwards
+  (never lose newer agent work), frs block gone. Verified in a
+  scratch HOME: base restored, NEWER=1 kept, block removed.
+- Bugs found by the demos and fixed: cp without mkdir (silent fail),
+  restore block misplaced before install_gsb, $dst out of scope in
+  cmd_uninstall.

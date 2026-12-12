@@ -955,6 +955,16 @@ cmd_install() {
     systemctl --user restart redact-proxy >/dev/null 2>&1 || true
     ok "measurement ledger restored from $(basename "$stash")"
   fi
+  # symmetric restore: gsb accounts stashed by --clean go back to the live dir
+  # symmetric restore: gsb accounts stashed by --clean go back to the live dir
+  local acct_name; acct_name="$(cd "$FRS_HOME/backups" 2>/dev/null && ls -dt gsb-accounts.clean-* 2>/dev/null | head -1)"
+  local acct_stash=""; [ -n "$acct_name" ] && acct_stash="$FRS_HOME/backups/$acct_name"
+  if [ -n "$acct_stash" ] && [ -d "$GSB_DIR" ] && [ -z "$(ls -A "$GSB_DIR/accounts" 2>/dev/null)" ]; then
+    mkdir -p "$GSB_DIR/accounts"
+    cp -a "$acct_stash/." "$GSB_DIR/accounts/" 2>/dev/null \
+      && ok "gsb accounts restored from $(basename "$acct_stash")"
+  fi
+
   [ "${#agents[@]}" -gt 0 ] && env_agents "${agents[@]}"
   # union with previously-known components: installing the carrier alone
   # must not erase knowledge of still-running satellites
@@ -996,7 +1006,28 @@ cmd_uninstall() {
     cp "$CARRIER_DIR/discovered.json" "$FRS_HOME/backups/discovered.clean-$stamp.json"
   prune_backups
   rm -rf "$CARRIER_DIR" "$GSB_DIR" "$BRIDGE_DIR"
-  python3 -c "import pathlib,re; p=pathlib.Path.home()/'.hermes/.env'; s=p.read_text() if p.exists() else ''; n=re.sub(r'(?ms)^# >>> frs.*?^# <<< frs\n','',s); p.write_text(n) if n!=s else None" 2>/dev/null; ok "hermes .env frs block removed (agent keys kept)"
+      local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1)"
+      local dst="$HOME/.hermes/.env"
+      if [ -n "$oldest" ] && [ -f "$dst" ]; then
+        python3 - "$dst" "$oldest" <<'PYEOF'
+import sys, pathlib
+dst, bak = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+cur = dst.read_text(encoding="utf-8") if dst.exists() else ""
+base = bak.read_text(encoding="utf-8")
+base_keys = {x.split("=", 1)[0].strip() for x in base.splitlines() if "=" in x and not x.startswith("#")}
+noblk, inblk = [], False
+for x in cur.splitlines():
+    if x.startswith("# >>> frs"): inblk = True; continue
+    if x.startswith("# <<< frs"): inblk = False; continue
+    if not inblk: noblk.append(x)
+extras = [x for x in noblk if "=" in x and not x.startswith("#")
+          and x.split("=", 1)[0].strip() not in base_keys]
+dst.write_text(base.rstrip("\n") + ("\n" + "\n".join(extras) + "\n" if extras else "\n"), encoding="utf-8")
+PYEOF
+        ok "hermes .env restored from the pre-frs backup (+ newer agent keys kept)"
+      else
+        ok "hermes .env left as-is (no frs backup found)"
+      fi
   if [ "$keep_keys" = "1" ]; then
     ok "canonical env KEPT: $ENVF (--purge-keys to remove)"
   else
