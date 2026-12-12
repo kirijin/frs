@@ -756,3 +756,11 @@ just frs? why .github folder?"
   fallback (frs or frs.sh accepted when restaging/staging); the VMs
   were re-bootstrapped once via raw install.sh (the same one command
   any real user would run) and verified on 4e6a5547.
+
+- SECOND INCIDENT, owned: the scratch-HOME uninstall demo ran
+  systemctl --user disable --now against the REAL user bus (systemd
+  --user is HOME-independent) and stopped+disabled all three live
+  units at 19:22. Restored via a fresh frs install (units re-enabled
+  and started, battery back to baseline). Lesson recorded: install/
+  uninstall demos must run inside a container, never merely with a
+  scratch HOME — the user bus is shared per-UID.
