@@ -455,3 +455,24 @@ quota 12060/12096 both pools. Carrier discovery picked the lane:
 End-to-end smoke through the scrubbing carrier: PASS (2.8s).
 Host smoke: 11 PASS / 0 FAIL / 2 SKIP. ALL LANES GREEN — the stack
 is fully operational for the first time on this host.
+
+## QU.md #2 round (2026-12-12, 6eac357 base)
+
+Owner: "our requirement to call opencode directly with ISP IP bypassing
+VPN+tun — is it enforceable? is it in the warning note?"
+
+- Was it in the warnings? NO — only generic egress wording; the
+  opencode-specific rule lived solely in the bridge skill.
+- Enforceable? YES, as a runtime check (frs cannot and should not
+  reconfigure the user's VPN client): differential trace probe —
+  opencode.ai /cdn-cgi/trace vs a generic trace. Same IP = the lane
+  rides the default route = with a VPN up the allowance is keyed to
+  the wrong IP and the lane dies. The bridge's own egress.mode
+  (panel/env proxy) is surfaced when != direct, since host traces
+  then don't reflect the bridge's real path.
+- Live host proof: opencode.ai egress 95.158.253.165 != generic
+  147.45.79.228 (Throne direct rule working) -> "opencode egress:
+  direct ISP IP — requirement satisfied". The WARN branch (same IP)
+  carries the fix hint (route opencode.ai direct, restart bridge);
+  not live-demonstrated (host is in the passing state by design).
+- Wired into: frs.sh health (check), info WARNINGS, README warnings.

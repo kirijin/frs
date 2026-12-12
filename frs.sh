@@ -356,6 +356,10 @@ WARNINGS
   * gemini-web is IDENTITY-BEARING: Google sees every prompt on that lane.
   * Egress decides lane verdicts: IP-keyed allowances, IP-filtered tokens,
     geo blocks. A 403/401 on a fresh box is egress until proven otherwise.
+  * opencode lane specifically: its free-tier allowance is keyed to your
+    EGRESS IP. On a VPN/tunnel host, opencode.ai MUST bypass it (route
+    DIRECT, before the catch-all) or the allowance is dead. `frs.sh health`
+    verifies this — look for "opencode egress: direct ISP IP".
   * Free lanes change without notice — 'frs.sh health' is the contract.
   * Scores: II is Artificial Analysis' methodology (attribution required);
     AG is self-measured here — the two are not comparable.
@@ -396,6 +400,26 @@ cmd_health() {
     && ok "carrier /__health" || fail "carrier down"
   curl -sf "http://127.0.0.1:${PORT_OPENCODE}/health" >/dev/null 2>&1 \
     && ok "opencode bridge" || warn "opencode bridge down/uninstalled"
+  if systemctl --user cat opencode-free-bridge >/dev/null 2>&1; then
+    # the opencode allowance is keyed to the EGRESS IP: on VPN/tunnel hosts
+    # opencode.ai must bypass it. Differential probe: opencode.ai trace vs
+    # a generic trace — same IP = tunneled = allowance keyed to the wrong IP.
+    local oe cf
+    oe="$(curl -s --max-time 8 https://opencode.ai/cdn-cgi/trace 2>/dev/null | grep '^ip=' | cut -d= -f2)"
+    cf="$(curl -s --max-time 8 https://cloudflare.com/cdn-cgi/trace 2>/dev/null | grep '^ip=' | cut -d= -f2)"
+    local em; em="$(curl -s --max-time 5 "http://127.0.0.1:${PORT_OPENCODE}/health" 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin).get('egress',{}).get('mode',''))" 2>/dev/null)"
+    if [ -n "$em" ] && [ "$em" != "direct" ]; then
+      warn "opencode bridge egress.mode=$em (panel/env proxy) — the traces below reflect THAT path, not this host's routing"
+    fi
+    if [ -z "$oe" ] || [ -z "$cf" ]; then
+      warn "opencode egress: trace fetch failed (network?) — cannot verify the ISP-IP requirement"
+    elif [ "$oe" = "$cf" ]; then
+      warn "opencode egress follows the DEFAULT ROUTE ($cf) — with a VPN/tunnel up, the allowance is keyed to the wrong IP and the lane dies"
+      say "  fix: route opencode.ai DIRECT in your VPN client (before the catch-all), then restart the bridge"
+    else
+      ok "opencode egress: direct ISP IP ($oe != tunnel/generic $cf) — requirement satisfied"
+    fi
+  fi
   curl -sf "http://127.0.0.1:${PORT_GSB}/health" >/dev/null 2>&1 \
     && ok "gsb" || warn "gsb down/uninstalled"
   if [ -f "$CARRIER_DIR/scripts/smoke.py" ]; then

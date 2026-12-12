@@ -76,6 +76,10 @@ canonical file directly (`REDACT_DOTENV`).
 - Egress decides lane verdicts: IP-keyed allowances, IP-filtered
   tokens, geo blocks. A 403/401 on a fresh box is egress until
   proven otherwise.
+- The opencode lane is keyed to your **egress IP**: on VPN/tunnel
+  hosts, `opencode.ai` must bypass the tunnel (route DIRECT, before
+  the catch-all) or the allowance is dead. `frs health` verifies
+  this differentially (opencode.ai trace vs a generic trace).
 - Free lanes change without notice — `frs.sh health` is the contract.
 - The opencode bridge applies a vendored overlay (gate fixes +
   declared context exposure) with a pinned upstream base; its three
