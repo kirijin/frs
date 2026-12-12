@@ -7,6 +7,30 @@ per-model intelligence/tool-calling scores.
 Linux only in this release (systemd user units). Windows and macOS
 get dedicated scripts in a later release; WSL2 uses this path as-is.
 
+## What this is, in plain words
+
+Lots of AI providers give away free access to good models — but each
+one wants its own account, its own API key, its own endpoint, and
+every request tells them who you are and what machine you run.
+
+frs replaces all of that with one thing: a small service on your own
+computer that exposes a single OpenAI-compatible URL. Point any tool
+at it and you get a whole fleet of free models — automatically
+discovered, honestly labeled (how much context each model takes, how
+well it handles tools), with automatic failover when one provider
+dies or rate-limits you.
+
+Before anything leaves your machine, the built-in proxy scrubs it:
+your username, home directory paths, hostname, kernel, IP addresses,
+git identity — replaced with placeholders, deterministically, so
+upstream caching still works. Two special lanes exist: one bridges
+OpenCode's free tier anonymously, and one drives Gemini's web UI with
+a real Google session — that one is explicitly not private, and frs
+labels it as such everywhere.
+
+In short: free models, one endpoint, failover included, your machine
+facts kept home.
+
 ## Install
 
     curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
@@ -95,6 +119,33 @@ canonical file directly (`REDACT_DOTENV`).
     deploy/      LEGACY deploy path + Windows reference scripts
     PLAN.md      design decisions + task ledger + audit logs
 
+## Credits & lineage
+
+This stack did not appear from nothing:
+
+- **[kirijin/the-pool](https://github.com/kirijin/the-pool)** — where
+  the carrier (`redact-proxy`), the deployment runbooks, the Windows
+  proof and the skills were born and matured (Dec 2026). frs is that
+  stack's packaged, installable form; the carrier's AGPL-3 license is
+  inherited from there.
+- **[azrinaldi/opencode-free-bridge](https://github.com/azrinaldi/opencode-free-bridge)**
+  (MIT) — the OpenCode free-tier bridge. frs vendors a local overlay
+  on top of it: gateway-filter fixes and declared context-window
+  exposure (upstream has neither); the overlay's base commit is
+  pinned in `stack/opencode-bridge-overlay/MANIFEST.md`.
+- **[azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)**
+  (MIT) — the Gemini Web bridge binary frs installs and manages.
+- **[Artificial Analysis](https://artificialanalysis.ai/)** — source
+  of the Intelligence Index (`II-`) scores; their methodology, their
+  terms, attribution required.
+- **Cookie-Editor** and the
+  *Export-cookie-JSON-for-Puppeteer* extension pattern — the cookie
+  import path that feeds the gemini-web lane.
+- Built and maintained with **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**
+  (Nous Research) — every audit, test and fix in this repo was
+  executed by it under human direction.
+
 ## License
 
-AGPL-3 — inherited from the-pool where this stack originated.
+AGPL-3 — inherited from the-pool where this stack originated. The
+vendored bridge overlay and the gsb binary are MIT (their upstreams).
