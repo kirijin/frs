@@ -35,18 +35,31 @@ install_bun() { # bun via github zip + python zipfile — no unzip dependency
 }
 PORT_CARRIER=8130; PORT_OPENCODE=20129; PORT_GSB=20133
 
+# tty-aware color: plain when piped/CI or NO_COLOR set (tokens stay greppable)
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  C_STEP=$'\033[1;36m'; C_OK=$'\033[32m'; C_WARN=$'\033[33m'
+  C_FAIL=$'\033[31m';   C_DIM=$'\033[2m';  C_B=$'\033[1m'; C_X=$'\033[0m'
+else
+  C_STEP=""; C_OK=""; C_WARN=""; C_FAIL=""; C_DIM=""; C_B=""; C_X=""
+fi
+
 say()  { printf '%s\n' "$*"; }
-ok()   { printf '  OK  %s\n' "$*"; }
-warn() { printf '  WARN %s\n' "$*"; }
-fail() { printf '  FAIL %s\n' "$*"; FAILURES=$((FAILURES+1)); }
+ok()   { printf '  %sOK%s  %s\n' "$C_OK" "$C_X" "$*"; }
+warn() { printf '  %sWARN%s %s\n' "$C_WARN" "$C_X" "$*"; }
+fail() { printf '  %sFAIL%s %s\n' "$C_FAIL" "$C_X" "$*"; FAILURES=$((FAILURES+1)); }
 die()  { fail "$*"; exit 1; }
-step() { printf '\n== %s\n' "$*"; }
+step() { printf '\n%s== %s%s\n' "$C_STEP" "$*" "$C_X"; }
+dim()  { printf '%s%s%s\n' "$C_DIM" "$*" "$C_X"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 # this tool installs INTO ~/.local/bin (gsb, frs) and ~/.bun/bin (bun) —
 # non-interactive shells (ssh cmd, cron) don't have them on PATH
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
 FRS_VERSION="1.0.0"
+banner() {
+  printf '%sfrs — Free-Redacted Stack v%s%s\n' "$C_B" "$FRS_VERSION" "$C_X"
+  printf '%sfree models · one endpoint · identity stays home%s\n' "$C_DIM" "$C_X"
+}
 DRY_RUN=0; FAILURES=0
 RESOLVED_SHA=""
 CLEAN=0
@@ -182,7 +195,7 @@ PYEOF
 
 # ---------------------------------------------------------------- carrier
 install_carrier() {
-  step "carrier: redact-proxy (:${PORT_CARRIER})"
+  step "${1:+[$1] }carrier: redact-proxy (:${PORT_CARRIER})"
   have python3 || { fail "python3 missing"; return; }
   mkdir -p "$CARRIER_DIR"
   cp "$CACHE/src/stack/redactproxy.py" "$CARRIER_DIR/redactproxy.py.new"
@@ -241,7 +254,7 @@ EOF
 
 # ---------------------------------------------------------------- opencode bridge
 install_opencode() {
-  step "opencode-free-bridge (:${PORT_OPENCODE})"
+  step "${1:+[$1] }opencode-free-bridge (:${PORT_OPENCODE})"
   install_bun || fail "bun installer failed"
   have bun || { fail "bun unavailable — skipping opencode bridge"; return; }
   ok "bun $(bun --version 2>/dev/null)"
@@ -290,7 +303,7 @@ install_opencode() {
 
 # ---------------------------------------------------------------- gsb
 install_gsb() {
-  step "gemini-stealth-bridge (:${PORT_GSB})"
+  step "${1:+[$1] }gemini-stealth-bridge (:${PORT_GSB})"
   local ver="v0.4.5" bin="$HOME/.local/bin/gsb"
   local arch; case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) fail "unsupported architecture: $(uname -m)"; return;; esac
   mkdir -p "$HOME/.local/bin" "$GSB_DIR/accounts"
@@ -394,6 +407,14 @@ cmd_status() {
   grep -q "^# >>> frs" "$HOME/.hermes/.env" 2>/dev/null && ok "hermes .env carries frs block" || true
   local rc; rc="$(state_get '["resolved_commit"]' '' | tr -d '"')"
   [ -n "$rc" ] && ok "sources: commit ${rc:0:8} (ref $(state_get '["ref"]' main | tr -d '"'))" || true
+  local n_ok=0
+  for comp in carrier opencode gsb; do
+    local svc2="redact-proxy"
+    [ "$comp" = "opencode" ] && svc2="opencode-free-bridge"
+    [ "$comp" = "gsb" ] && svc2="gemini-stealth-bridge"
+    systemctl --user is-active --quiet "$svc2" 2>/dev/null && n_ok=$((n_ok+1))
+  done
+  dim "  ${n_ok}/3 components active"
 }
 
 cmd_health() {
@@ -660,6 +681,7 @@ cmd_install() {
   fi
   # satellites imply the carrier
   case " ${comps[*]} " in *"opencode"*|*"gsb"*) grep -q carrier <<< "${comps[*]}" || comps+=("carrier");; esac
+  banner
   step "install plan (frs v$FRS_VERSION): ${comps[*]}${agents:+ | agents: ${agents[*]}}"
   [ "$DRY_RUN" = "1" ] && { say "  DRY  nothing executed"; exit 0; }
   mkdir -p "$FRS_HOME"
@@ -705,12 +727,15 @@ cmd_install() {
     ok "linger already enabled"
   fi
   local c
+  local total=0 i=0
+  for c in opencode gsb carrier; do grep -q "$c" <<< "${comps[*]}" && total=$((total+1)); done
   for c in opencode gsb carrier; do
     grep -q "$c" <<< "${comps[*]}" || continue
+    i=$((i+1))
     case "$c" in
-      carrier) install_carrier ;;
-      opencode) install_opencode ;;
-      gsb) install_gsb ;;
+      carrier) install_carrier "component ${i}/${total}" ;;
+      opencode) install_opencode "component ${i}/${total}" ;;
+      gsb) install_gsb "component ${i}/${total}" ;;
     esac
   done
   local stash; stash="$(ls -t "$FRS_HOME"/backups/discovered.clean-*.json 2>/dev/null | head -1 || true)"
@@ -816,11 +841,13 @@ cmd_aa() {
 # ---------------------------------------------------------------- menu
 menu() {
   while true; do
-    printf '\nFree-Redacted Stack\n'
-    printf ' 1) info        5) health      9) agentic (probe tool-calling)\n'
-    printf ' 2) install     6) keys        10) aa (AA index refresh)\n'
-    printf ' 3) status      7) cookie      11) reinstall\n'
-    printf ' 4) modify      8) uninstall   0) quit\n'
+    banner
+    printf '\n'
+    printf ' %s1%s) info        %s5%s) health      %s9%s)  agentic (tool-calling probe)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s2%s) install     %s6%s) keys        %s10%s) aa (AA index refresh)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s3%s) status      %s7%s) cookie      %s11%s) reinstall\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s4%s) modify      %s8%s) uninstall   %s 0%s)  quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf '\n%sselect a number · enter = install with defaults%s\n' "$C_DIM" "$C_X"
     printf 'Choice: '
     local ch; read -r ch </dev/tty 2>/dev/null || { say "(no tty — use: frs.sh <command>)"; exit 0; }
     case "$ch" in
