@@ -20,7 +20,9 @@ REPO="${FRS_REPO:-kirijin/frs}"
 REF="${FRS_REF:-main}"
 tmpd="$(mktemp -d)"
 trap 'rm -rf "$tmpd"' EXIT HUP INT TERM
-curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}" -o "$tmpd/src.tgz"
+# a ref may be a branch (refs/heads/) or a tag (refs/tags/, e.g. FRS_REF=v1.0)
+curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}" -o "$tmpd/src.tgz" \
+  || curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/tags/${REF}" -o "$tmpd/src.tgz"
 TGZ_SIZE="$(wc -c < "$tmpd/src.tgz" | tr -d ' ')"
 [ "${TGZ_SIZE:-0}" -gt 10240 ] || { echo "fetched tarball too small (${TGZ_SIZE}B) — invalid download" >&2; rm -rf "$tmpd"; exit 1; }
 tar -xzf "$tmpd/src.tgz" -C "$tmpd"
