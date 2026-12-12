@@ -345,7 +345,7 @@ install_gsb() {
   sleep 3
   local acc; acc=$(curl -sf "http://127.0.0.1:${PORT_GSB}/health" 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin).get('accounts',-1))" 2>/dev/null || echo -1)
   if [ "$acc" = "0" ]; then
-    warn "no gsb account — run: frs.sh cookie  (browser sign-in, one time)"
+    warn "no gsb account — run: frs cookie  (browser sign-in, one time)"
   elif [ "$acc" -ge 1 ] 2>/dev/null; then
     ok "gsb loaded ${acc} account(s)"
   else
@@ -373,18 +373,18 @@ WARNINGS
     geo blocks. A 403/401 on a fresh box is egress until proven otherwise.
   * opencode lane specifically: its free-tier allowance is keyed to your
     EGRESS IP. On a VPN/tunnel host, opencode.ai MUST bypass it (route
-    DIRECT, before the catch-all) or the allowance is dead. `frs.sh health`
+    DIRECT, before the catch-all) or the allowance is dead. `frs health`
     verifies this — look for "opencode egress: direct ISP IP".
-  * Free lanes change without notice — 'frs.sh health' is the contract.
+  * Free lanes change without notice — 'frs health' is the contract.
   * Scores: II is Artificial Analysis' methodology (attribution required);
     AG is self-measured here — the two are not comparable.
 
 QUICK START
-  frs.sh install --components carrier,opencode,gsb --agents hermes
+  frs install --components carrier,opencode,gsb --agents hermes
   #   add --clean to wipe an existing stack first (canonical env preserved)
-  frs.sh keys list            # what is missing
+  frs keys list               # what is missing
   frs cookie                  # gemini-web session: guide + 4 paths (login/import/capture/renew)
-  frs.sh health               # per-lane verification
+  frs health                  # per-lane verification
   Point your agent at http://127.0.0.1:8130/v1 (provider free-redact).
 EOF
 }
@@ -476,14 +476,14 @@ for r, pat in sorted(cat.get("key_env", {}).items()):
 EOF
       ;;
     add)
-      [ -n "${1:-}" ] || die "usage: frs.sh keys add KEY=VALUE"
+      [ -n "${1:-}" ] || die "usage: frs keys add KEY=VALUE"
       env_upsert "${1%%=*}" "${1#*=}"
       ok "key ${1%%=*} written to canonical env"
       systemctl --user cat redact-proxy >/dev/null 2>&1 && \
         { systemctl --user restart redact-proxy 2>/dev/null || true; ok "carrier restarted"; }
       ;;
     remove)
-      [ -n "${1:-}" ] || die "usage: frs.sh keys remove NAME"
+      [ -n "${1:-}" ] || die "usage: frs keys remove NAME"
       [ "$DRY_RUN" = "1" ] || sed -i "/^$1=/d" "$ENVF"
       ok "key $1 removed"
       ;;
@@ -654,7 +654,7 @@ clean_existing() { # stop units, stash data, remove artifacts for a clean instal
 }
 
 cmd_install() {
-  case "${1:-}" in -h|--help) sed -n '/^  frs.sh install/,/^  #   add --clean/p' <(bash "$0" info) 2>/dev/null | head -4; exit 0;; esac
+  case "${1:-}" in -h|--help) sed -n '/^  frs install/,/^  #   add --clean/p' <(bash "$0" info) 2>/dev/null | head -4; exit 0;; esac
   local comps=(carrier) agents=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -687,9 +687,9 @@ cmd_install() {
   mkdir -p "$FRS_HOME"
   if have flock; then   # Q11: serialize mutating runs (double curl|sh races rm -rf/clone)
     exec 200>"$FRS_HOME/.install.lock"
-    flock -w 120 200 || die "another frs.sh holds the install lock — wait for it or kill it"
+    flock -w 120 200 || die "another frs run holds the install lock — wait for it or kill it"
   else
-    warn "flock unavailable — concurrent frs.sh runs are not serialized"
+    warn "flock unavailable — concurrent frs runs are not serialized"
   fi
   fetch_stack
   env_init
@@ -759,7 +759,7 @@ print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
   fi
   state_set '["ref"]' "\"$REF\""
   say ""
-  say "install complete — next: frs.sh keys list · frs.sh cookie · frs.sh health"
+  say "install complete — next: frs keys list · frs cookie · frs health"
 }
 
 cmd_uninstall() {
@@ -791,7 +791,7 @@ cmd_uninstall() {
   else
     rm -f "$ENVF" "$FRS_HOME/env.sh" "$FRS_HOME/env.fish" && ok "keys purged"
   fi
-  ok "uninstall complete (state kept — frs.sh adopt to re-register)"
+  ok "uninstall complete (state kept — frs adopt to re-register)"
 }
 
 cmd_reinstall() {
@@ -849,7 +849,7 @@ menu() {
     printf ' %s4%s) modify      %s8%s) uninstall   %s 0%s)  quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf '\n%sselect a number · enter = install with defaults%s\n' "$C_DIM" "$C_X"
     printf 'Choice: '
-    local ch; read -r ch 2>/dev/null </dev/tty || { say "(no tty — use: frs.sh <command>)"; exit 0; }
+    local ch; read -r ch 2>/dev/null </dev/tty || { say "(no tty — use: frs <command>)"; exit 0; }
     case "$ch" in
       1) cmd_info ;;
       2) read -r -p "components [carrier,opencode,gsb]: " c </dev/tty
@@ -887,6 +887,6 @@ case "$cmd" in
   adopt) cmd_adopt ;;
   agentic) cmd_agentic "$@" ;;
   aa) cmd_aa "$@" ;;
-  *) die "unknown command: $cmd (try: frs.sh info)" ;;
+  *) die "unknown command: $cmd (try: frs info)" ;;
 esac
 [ "$FAILURES" -eq 0 ] || exit 1

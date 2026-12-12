@@ -50,7 +50,7 @@ facts kept home.
   backed up before first touch)
 - `--dry-run` — print the plan, touch nothing
 
-Without arguments, `frs.sh` opens an interactive menu.
+Without arguments, `frs` opens an interactive menu.
 
 ## What you get
 
@@ -65,18 +65,18 @@ reported context in short form, optional score suffixes.
 
 ## Commands
 
-    frs.sh info                  usage guide + warnings
-    frs.sh install [--clean]     install components + agent integrations
-    frs.sh status                units, env, integrations
-    frs.sh health                endpoint checks + per-lane smoke suite
-    frs.sh keys list|add|remove  canonical env key management
-    frs.sh cookie                one-time gemini.google.com sign-in (gsb)
-    frs.sh modify --port N       change carrier port
-    frs.sh agentic [--lane L]    AG: self-measured tool-calling probe
-    frs.sh aa --refresh          II: Artificial Analysis index fetch
-    frs.sh adopt                 register an existing manual deployment
-    frs.sh reinstall             uninstall (state kept) + install
-    frs.sh uninstall [--purge-keys]
+    frs info                  usage guide + warnings
+    frs install [--clean]     install components + agent integrations
+    frs status                units, env, integrations
+    frs health                endpoint checks + per-lane smoke suite
+    frs keys list|add|remove  canonical env key management
+    frs cookie                one-time gemini.google.com sign-in (gsb)
+    frs modify --port N       change carrier port
+    frs agentic [--lane L]    AG: self-measured tool-calling probe
+    frs aa --refresh          II: Artificial Analysis index fetch
+    frs adopt                 register an existing manual deployment
+    frs reinstall             uninstall (state kept) + install
+    frs uninstall [--purge-keys]
 
 ## Scores
 
@@ -133,7 +133,7 @@ Outlined and designed, not fully polished yet — in the order they land:
   hosts, `opencode.ai` must bypass the tunnel (route DIRECT, before
   the catch-all) or the allowance is dead. `frs health` verifies
   this differentially (opencode.ai trace vs a generic trace).
-- Free lanes change without notice — `frs.sh health` is the contract.
+- Free lanes change without notice — `frs health` is the contract.
 - The opencode bridge applies a vendored overlay (gate fixes +
   declared context exposure) with a pinned upstream base; its three
   gates (bun test, TLS fingerprint, gate-drill) must pass.

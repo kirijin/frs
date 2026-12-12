@@ -24,7 +24,7 @@ def aa_key():
             return line.split("=", 1)[1].strip()
     if os.environ.get("AA_API_KEY"):
         return os.environ["AA_API_KEY"]
-    sys.exit("AA_API_KEY not set — add it: frs.sh keys add AA_API_KEY=… (https://artificialanalysis.ai)")
+    sys.exit("AA_API_KEY not set — add it: frs keys add AA_API_KEY=… (https://artificialanalysis.ai)")
 
 
 def norm(s):
