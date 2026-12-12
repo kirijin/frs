@@ -603,3 +603,31 @@ the path."
   throughout, acc1 hash identical, source kept on failure.
 - SC2045 fix: newest-first via find -printf + sort, not ls parsing.
 - VMs restaged to 0b2ead8 (both have --auto).
+
+## cookie ladder round (2026-12-12, 21b8bc2 base)
+
+Owner: "why can't 'frs cookie' just run the sequence the chrome
+extension would: find cookie, export, import?"
+
+- Answered + implemented as an ESCALATION LADDER: bare `frs cookie`
+  now (0) short-circuits if the lane is already healthy (accounts>=1
+  + models>=1 on the daemon), then tries, least manual effort first:
+  [1] capture-profile CDP renewal (no sign-in), [2] newest cookie
+  export in ~/Downloads (the extension's output — discovery finds and
+  consumes it), [3] local browser cookie DBs (what the extension
+  reads, via gsb --import-chrome), [4] gsb-renew chain (probe ->
+  capture -> login), [5] the manual guide.
+- Why it can NEVER be one fully-clickless step everywhere: the
+  extension gets decrypted cookies because it runs INSIDE the browser;
+  Chrome 127+ App-Bound encryption exists precisely to stop external
+  processes reading them (measured live: key_found=false on 78
+  cookies), and Xray-style reality aside, no tool can conjure an
+  authenticated Google session without one human sign-in somewhere.
+  The ladder therefore automates everything EXCEPT the unavoidable
+  first authentication.
+- Live branch exercises (lane untouched): capture profile not signed
+  in (named skip), Downloads empty after the consumed export, browser
+  DB App-Bound rejection with the extension hint, healthy
+  short-circuit quoted. Helpers extracted (cookie_lane_healthy,
+  find_cookie_source, cookie_import_verified) — the ladder and the
+  explicit --auto/--import paths share them.
