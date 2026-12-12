@@ -364,3 +364,32 @@ generic Linux machine — where would the frs command link from?"
 - Sweep result: everything else is $HOME/XDG-relative and
   env-overridable (FRS_REPO/FRS_REF/FRS_LOCAL/FRS_HOME) — no other
   host assumptions found.
+
+## QEMU VM vacuum tests (2026-12-12, 98599aa)
+
+Owner: "test this in our two qemu linux vms." Session-libvirt slirp
+VMs (hostfwd ssh): debian13 root@127.0.0.1:2223 (key id_ed25519),
+fedora43 :2224 + elementaryos81 :2225 (both REJECT all available keys
+— credentials not in memory; need owner input).
+
+debian13 (Debian 13 trixie, python 3.13, curl, NO git — genuinely
+fresh for this stack): curl|sh equivalent (codeload) full install:
+  - FIRST RUN DIED rc=127: unguarded `RESOLVED_SHA=$(git ls-remote…)`
+    under set -e on a git-less box — regression from the N3 commit,
+    caught by exactly this test. Fixed (|| true guard, provenance
+    best-effort) and pushed 9d01a30.
+  - SECOND RUN still 127: raw.githubusercontent CDN served the
+    pre-push frs.sh (cache ignores query-string busting; >2min lag).
+    install.sh switched to CODELOAD (live) for the entry fetch — same
+    channel fetch_stack trusts; raw lag documented. (SC2093 exec leak
+    fixed on the way: run+clean+exit instead of exec.)
+  - THIRD RUN: opencode skipped with NAMED prereq fail (git missing —
+    the F3 honesty fix), everything else green: CLI staged to
+    ~/.local/bin/frs, linger ENABLED (B5 live on a fresh box), gsb
+    SHA256-verified, carrier compiles+regression+healthy.
+  - Operator bootstrap (apt-get git) -> opencode reinstall: all three
+    gates pass, 10 free models -> FULL STACK 3/3 active, 31 models
+    (fresh discovery), linger=yes, status shows commit 98599aab.
+Verdict: neutrality round proven on a genuinely fresh generic box;
+two real regressions caught by the vacuum test itself (git-guard
+abort, raw CDN lag) — both fixed and pushed (9d01a30, dddf20f/98599aa).
