@@ -23,6 +23,11 @@ if [ -z "$found" ]; then
   echo "frs not found in fetched tree (wrong ref?)" >&2
   rm -rf "$tmpd"; exit 1
 fi
+# the frs CLI is a bash script — name the missing prereq, never a raw error
+command -v bash >/dev/null 2>&1 || {
+  echo "bash not found — the frs CLI needs bash (install it with your package manager)" >&2
+  rm -rf "$tmpd"; exit 1
+}
 bash "$found" "$@"
 rc=$?
 rm -rf "$tmpd"
