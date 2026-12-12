@@ -244,7 +244,7 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF
-  systemctl --user daemon-reload
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
   systemctl --user enable --now redact-proxy >/dev/null 2>&1 || true
   sleep 3
   if curl -sf "http://127.0.0.1:${PORT_CARRIER}/__health" >/dev/null 2>&1; then
@@ -295,7 +295,7 @@ install_opencode() {
   # Q12: stage the unit from the repo (single source of truth, portable %h)
   cp "$CACHE/src/deploy/opencode-free-bridge.service" "$UNIT_DIR/opencode-free-bridge.service" \
     && ok "unit staged from deploy/ (AUTO_UPDATE=0)"
-  systemctl --user daemon-reload
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
   systemctl --user enable --now opencode-free-bridge >/dev/null 2>&1 || true
   sleep 3
   local n; n=$(curl -sf "http://127.0.0.1:${PORT_OPENCODE}/v1/models" 2>/dev/null | python3 -c "import json,sys;print(len(json.load(sys.stdin).get('data',[])))" 2>/dev/null || echo 0)
@@ -342,7 +342,7 @@ install_gsb() {
   ensure_unit_dir
   cp "$CACHE/src/deploy/gemini-stealth-bridge.service" "$UNIT_DIR/gemini-stealth-bridge.service" \
     && ok "unit staged from deploy/ (portable %h)"
-  systemctl --user daemon-reload
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
   systemctl --user enable --now gemini-stealth-bridge >/dev/null 2>&1 || true
   sleep 3
   local acc; acc=$(curl -sf "http://127.0.0.1:${PORT_GSB}/health" 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin).get('accounts',-1))" 2>/dev/null || echo -1)
@@ -454,24 +454,34 @@ cmd_health() {
 }
 
 KEYS_SCAN_PATHS="$HOME/.env $HOME/.hermes/.env $HOME/.claude/.env $HOME/.codex/.env"
-for d in "$HOME"/.config/*/; do KEYS_SCAN_PATHS="$KEYS_SCAN_PATHS ${d}.env"; done
+for d in "$HOME"/.config/*/; do
+  [ "$d" = "$HOME/.config/frs/" ] && continue
+  KEYS_SCAN_PATHS="$KEYS_SCAN_PATHS ${d}.env"
+done
 for d in "$HOME"/src/*/; do KEYS_SCAN_PATHS="$KEYS_SCAN_PATHS ${d}.env"; done
 
-keys_apiish() { # KEY is API-ish? (catalog key_env glob, or the standard names)
+CATALOG_KEY_GLOBS=""
+keys_load_catalog_globs() { # read once per run, not once per key
+  [ -n "$CATALOG_KEY_GLOBS" ] && return 0
+  CATALOG_KEY_GLOBS="$(python3 - "$CARRIER_DIR/catalog.json" <<'PYEOF'
+import json, sys
+try: cat = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception: sys.exit(0)
+print("\n".join(sorted(set(cat.get("key_env", {}).values()))))
+PYEOF
+)" || true
+}
+
+keys_apiish() { # KEY is API-ish? (catalog key_env GLOB — case matches globs — or the standard names)
   local k="$1" pat
   case "$k" in
     *_API_KEY|*_TOKEN|*_SECRET|API_KEY) return 0 ;;
   esac
-  while IFS='|' read -r pat; do
-    [ -n "$pat" ] || continue
-    [[ "$k" == "$pat" ]] && return 0
-  done < <(python3 - "$CARRIER_DIR/catalog.json" <<'PYEOF'
-import json, sys
-try: cat = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception: sys.exit(0)
-print("|".join(sorted(set(cat.get("key_env", {}).values()))))
-PYEOF
-)
+  keys_load_catalog_globs
+  for pat in $CATALOG_KEY_GLOBS; do
+    # shellcheck disable=SC2254  # glob match against the catalog pattern is the point
+    case "$k" in $pat) return 0 ;; esac
+  done
   return 1
 }
 
@@ -542,6 +552,7 @@ EOF
       ;;
     remove)
       [ -n "${1:-}" ] || die "usage: frs keys remove NAME"
+      [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid key name: $1"
       [ "$DRY_RUN" = "1" ] || sed -i "/^$1=/d" "$ENVF"
       ok "key $1 removed"
       ;;
@@ -678,8 +689,14 @@ sys.exit(0 if os.path.exists(out) else 42)
 PYEOF
   local brc=$?
   rm -rf "$dst"   # no traces: the temp extension dir goes away after the run
-  [ $brc = 0 ] || { fail "nothing received within ${btime}s"; return 1; }
-  cookie_import_verified "$recv" "json export" && ok "bridge import verified" || return 1
+  if [ "$brc" = 0 ]; then
+    cookie_import_verified "$recv" "json export" \
+      && { rm -f "$recv"; ok "bridge import verified"; } \
+      || { rm -f "$recv"; return 1; }
+  else
+    rm -f "$recv"
+    fail "nothing received within ${btime}s"; return 1
+  fi
 }
 
 cookie_capture_setup_step() { # one-time: create + sign in to the capture profile
@@ -722,19 +739,20 @@ cookie_manual_mode() { # --manual: instructions + waits for correct input
     say "  b) paste the raw Cookie header or the Cookie-Editor JSON, then Ctrl-D"
     printf "input (path or paste, Ctrl-D to finish): "
     local raw; raw="$(cat 2>/dev/null)" || raw=""
-    local src=""; local kind=""
+    local src=""; local owned=0
     if [ -n "$raw" ] && [ "$(printf '%s\n' "$raw" | wc -l)" = 1 ] && [ -f "$(printf '%s' "$raw" | tr -d ' ')" ]; then
-      src="$(printf '%s' "$raw" | tr -d ' ')"; kind="json export"
+      src="$(printf '%s' "$raw" | tr -d ' ')"
     elif [ -n "$raw" ]; then
-      src="$(mktemp)"; printf '%s\n' "$raw" > "$src"; kind="json export"
+      src="$(mktemp)"; printf '%s\n' "$raw" > "$src"; owned=1
     else
       warn "empty input"; continue
     fi
     if cookie_import_verified "$src" "json export"; then
-      [ "$kind" = "json export" ] && [ -f "$src" ] && { rm -f -- "$src"; ok "source removed (live credential)"; }
+      [ "$owned" = 1 ] && { rm -f -- "$src"; ok "pasted credential temp removed"; }
       ok "done — lane check: frs health"
       return 0
     fi
+    [ "$owned" = 1 ] && rm -f -- "$src"   # failed attempt: the credential temp goes away before the retry
     say "  (that input did not verify — try again or Ctrl-C to abort)"
   done
   fail "3 failed attempts — see: frs cookie (auto tries everything first)"
@@ -855,13 +873,21 @@ clean_existing() { # stop units, stash data, remove artifacts for a clean instal
   rm -rf "$CARRIER_DIR" "$BRIDGE_DIR" "$GSB_DIR" "$HOME/.local/bin/gsb"
   rm -f "$UNIT_DIR/redact-proxy.service" "$UNIT_DIR/opencode-free-bridge.service" \
         "$UNIT_DIR/gemini-stealth-bridge.service"
-  systemctl --user daemon-reload
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
   ok "clean slate: units stopped+removed, stack dirs removed"
   ok "preserved: canonical .env, state.json; ledger/catalog/accounts stashed in backups/"
 }
 
+need_systemd() { # named prereq FAIL instead of a raw mid-install abort
+  command -v systemctl >/dev/null 2>&1 \
+    || die "systemctl not found — frs manages a systemd user stack; this needs a systemd distro"
+  systemctl --user show-environment >/dev/null 2>&1 \
+    || die "systemd user bus unreachable (run inside a login shell for this user; su user without a session has none)"
+}
+
 cmd_install() {
   case "${1:-}" in -h|--help) sed -n '/^  frs install/,/^  #   add --clean/p' <(bash "$0" info) 2>/dev/null | head -4; exit 0;; esac
+  need_systemd
   local comps=(carrier) agents=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -959,13 +985,13 @@ cmd_install() {
     ok "measurement ledger restored from $(basename "$stash")"
   fi
   # symmetric restore: gsb accounts stashed by --clean go back to the live dir
-  # symmetric restore: gsb accounts stashed by --clean go back to the live dir
-  local acct_name; acct_name="$(cd "$FRS_HOME/backups" 2>/dev/null && ls -dt gsb-accounts.clean-* 2>/dev/null | head -1)"
+  local acct_name; acct_name="$(cd "$FRS_HOME/backups" 2>/dev/null && ls -dt gsb-accounts.clean-* 2>/dev/null | head -1 || true)"
   local acct_stash=""; [ -n "$acct_name" ] && acct_stash="$FRS_HOME/backups/$acct_name"
   if [ -n "$acct_stash" ] && [ -d "$GSB_DIR" ] && [ -z "$(ls -A "$GSB_DIR/accounts" 2>/dev/null)" ]; then
     mkdir -p "$GSB_DIR/accounts"
     cp -a "$acct_stash/." "$GSB_DIR/accounts/" 2>/dev/null \
-      && ok "gsb accounts restored from $(basename "$acct_stash")"
+      && { ok "gsb accounts restored from $(basename "$acct_stash")"; \
+           systemctl --user restart gemini-stealth-bridge >/dev/null 2>&1 || true; }
   fi
 
   [ "${#agents[@]}" -gt 0 ] && env_agents "${agents[@]}"
@@ -987,6 +1013,7 @@ print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
 }
 
 cmd_uninstall() {
+  need_systemd
   local keep_keys=1
   while [ $# -gt 0 ]; do
     case "$1" in --keep-keys) keep_keys=1; shift;; --purge-keys) keep_keys=0; shift;;
@@ -1003,13 +1030,13 @@ cmd_uninstall() {
     rm -f "$UNIT_DIR/$svc.service"
     ok "$svc stopped+removed"
   done
-  systemctl --user daemon-reload
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
   local stamp; stamp="$(date +%s)"
   [ -f "$CARRIER_DIR/discovered.json" ] && \
     cp "$CARRIER_DIR/discovered.json" "$FRS_HOME/backups/discovered.clean-$stamp.json"
   prune_backups
   rm -rf "$CARRIER_DIR" "$GSB_DIR" "$BRIDGE_DIR"
-      local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1)"
+      local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1 || true)"
       local dst="$HOME/.hermes/.env"
       if [ -n "$oldest" ] && [ -f "$dst" ]; then
         python3 - "$dst" "$oldest" <<'PYEOF'

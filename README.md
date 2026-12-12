@@ -70,8 +70,13 @@ reported context in short form, optional score suffixes.
     frs status                units, env, integrations
     frs health                endpoint checks + per-lane smoke suite
     frs keys list|add|remove  canonical env key management
-    frs cookie                gemini-web session: --auto (finds newest
-                              cookie export), --login, --import, --capture
+    frs keys import [FILE]    import keys: no arg = scan generic env
+                              locations (API-ish only); with FILE = all
+    frs cookie                gemini-web session: the automatic sequence
+                              (capture renewal/setup, temp bridge ext,
+                              Downloads export, browser DBs, gsb sign-in);
+                              frs cookie --manual = guided fallback that
+                              waits for correct input
     frs modify --port N       change carrier port
     frs agentic [--lane L]    AG: self-measured tool-calling probe
     frs aa --refresh          II: Artificial Analysis index fetch
@@ -147,7 +152,6 @@ Outlined and designed, not fully polished yet — in the order they land:
                  ordering regression, AG probe, AA fetch, management
                  skill, bridge overlay (vendored fixes, MANIFEST pin)
     deploy/      LEGACY deploy path + Windows reference scripts
-    PLAN.md      design decisions + task ledger + audit logs
 
 ## Credits & lineage
 
