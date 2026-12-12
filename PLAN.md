@@ -567,3 +567,17 @@ short-domain default round had inverted this.
   failed redirect prints to the outer stderr (verified clean).
 - Raw CDN lag struck again during verification (pre-revert install.sh
   served for minutes) — poll-verified before concluding.
+
+## Consistency round (2026-12-12, 415ea68 base)
+
+Owner: "we have frs.sh anymore, only frs now! consistency, man!!"
+
+- All user-facing command references switched to `frs`: install-complete
+  next-steps, info QUICK START, every die/usage string, the lock and
+  no-tty messages, README command table, python helper hints
+  (aa-fetch/agentic-probe).
+- Kept as file-identity references (correct): Layout section, provenance
+  markers in generated env blocks (byte-stable — agent .env blocks on
+  three machines match them), the fetch sanity check.
+- Verified: zero `frs.sh` hits in info/status/error OUTPUT surfaces;
+  new wording live; host + debian13 + fedora43 restaged to 15582be.
