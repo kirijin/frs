@@ -1,5 +1,7 @@
 # frs — Free-Redacted Stack
 
+[README in Russian / Русская версия](README_RU.md)
+
 One-command installer/manager for a local free-model access stack:
 a scrubbing carrier proxy with failover, two satellite bridges, and
 per-model intelligence/tool-calling scores.
