@@ -75,7 +75,9 @@ fetch_stack() { # stack sources -> $CACHE/src
     return
   fi
   local repo="${FRS_REPO:-$REPO_DEFAULT}"   # N3: honor the same override install.sh honors
-  RESOLVED_SHA="$(git ls-remote "https://github.com/${repo}.git" "refs/heads/${REF}" 2>/dev/null | awk '{print $1}')"
+  # git may be absent (fresh debian) or github unreachable — provenance is
+  # best-effort; a failed substitution must not abort the install (set -e)
+  RESOLVED_SHA="$( { git ls-remote "https://github.com/${repo}.git" "refs/heads/${REF}" 2>/dev/null || true; } | awk '{print $1}' )"
   local url="https://codeload.github.com/${repo}/tar.gz/refs/heads/${REF}"
   mkdir -p "$CACHE"
   curl -fsSL --retry 3 --retry-delay 2 -o "$CACHE/stack.tar.gz" "$url" \
