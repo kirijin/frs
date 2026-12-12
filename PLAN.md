@@ -393,3 +393,25 @@ fresh for this stack): curl|sh equivalent (codeload) full install:
 Verdict: neutrality round proven on a genuinely fresh generic box;
 two real regressions caught by the vacuum test itself (git-guard
 abort, raw CDN lag) — both fixed and pushed (9d01a30, dddf20f/98599aa).
+
+## Keyed VM tests (2026-12-12, c947e81)
+
+Owner: "copy relevant keys from host to vms and rerun tests."
+
+- Key copy: host canonical env -> VM ~/.config/frs/.env, MERGED (VM's
+  own GSB_API_KEY kept — it must match the VM's gsb config.env;
+  everything else from the host). 58 keys per VM.
+- debian13 (running install): 10 PASS / 0 FAIL / 2 SKIP — identical
+  keyed lane set to the host.
+- fedora43: same flow via offline key injection (virsh destroy +
+  guestfish write-append authorized_keys — virt-customize absent):
+  install green (named git FAIL -> dnf git -> opencode all gates),
+  7 PASS / 0 FAIL / 2 SKIP (younger discovery roster — cerebras/
+  gemini/groq lanes not yet discovered at smoke time; all keyed
+  lanes present passed).
+- elementaryos81: key injected offline, sshd still refuses everything
+  (no console access) — BLOCKED on credentials; needs owner input.
+- Found on the way: smoke.py env default was ~/.hermes/.env (pre-frs)
+  — fixed to frs-canonical chain; catalog fallback lacked the frs
+  repo layout — added stack/templates/ candidate. Both pushed
+  (1167bec, c947e81); VM updated through its own `frs install`.
