@@ -683,3 +683,24 @@ run, and import, leaving no traces?"
   (2 fails + reason, attempt counter, final FAIL); --help; unknown
   mode -> named error; shellcheck clean; lane untouched (gemini-web
   live, 3/3 units).
+
+## Keys import + scan round (2026-12-12, dba2774 base)
+
+Owner: "on a fresh install, where does it import keys from? maybe
+autoscan generic .env paths and agent locations? and an api manager
+submenu for manual path/variable input?"
+
+- Fresh installs now self-provision: if the canonical env is empty
+  after env_init, install scans the generic locations and imports
+  API-ish keys (catalog key_env globs + *_API_KEY/*_TOKEN/*_SECRET/
+  API_KEY) — sources NEVER modified, first-wins, per-file report.
+- `frs keys import` (no args) = the same scan on demand;
+  `frs keys import FILE` = full import (all KEY=VALUE) from a file.
+- Scan paths: ~/.env, ~/.hermes/.env, ~/.claude/.env, ~/.codex/.env,
+  ~/.config/*/.env, ~/src/*/.env.
+- Menu item 6 = keys manager submenu: list / add / remove / import
+  from file / scan / back.
+- Demonstrated: scratch FRS_HOME scan imported 42 keys (all
+  lane-required names verified present); explicit FILE import +18;
+  debian13 + fedora43 scanned post-key-copy (0 added — already
+  fully keyed, correct); host battery unchanged (11 PASS).
