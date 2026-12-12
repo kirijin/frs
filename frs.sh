@@ -42,6 +42,7 @@ step() { printf '\n== %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 DRY_RUN=0; FAILURES=0
+CLEAN=0
 if [ "${1:-}" = "--dry-run" ]; then DRY_RUN=1; shift; fi
 dry() { if [ "$DRY_RUN" = "1" ]; then say "  DRY  $*"; else "$@"; fi; }
 
@@ -345,7 +346,7 @@ WARNINGS
     AG is self-measured here — the two are not comparable.
 
 QUICK START
-  frs.sh install --components carrier,opencode,gsb --agents hermes
+  frs.sh install --components carrier,opencode,gsb --agents hermes\n  #   add --clean to wipe an existing stack first (canonical env preserved)
   frs.sh keys list            # what is missing
   frs.sh cookie               # one-time gemini.google.com sign-in
   frs.sh health               # per-lane verification
@@ -468,15 +469,68 @@ cmd_cookie() {
   esac
 }
 
+detect_existing() { # prints + warns about pre-existing stack artifacts; rc = count
+  local found=()
+  [ -d "$CARRIER_DIR" ] && found+=("carrier dir $CARRIER_DIR")
+  [ -f "$UNIT_DIR/redact-proxy.service" ] && found+=("unit redact-proxy.service")
+  [ -d "$BRIDGE_DIR" ] && found+=("opencode bridge $BRIDGE_DIR")
+  [ -f "$UNIT_DIR/opencode-free-bridge.service" ] && found+=("unit opencode-free-bridge.service")
+  [ -d "$GSB_DIR" ] && found+=("gsb data $GSB_DIR")
+  [ -f "$UNIT_DIR/gemini-stealth-bridge.service" ] && found+=("unit gemini-stealth-bridge.service")
+  [ -x "$HOME/.local/bin/gsb" ] && found+=("gsb binary ~/.local/bin/gsb")
+  if [ "${#found[@]}" -gt 0 ]; then
+    warn "existing stack detected — ${#found[@]} artifact(s):"
+    local f; for f in "${found[@]}"; do say "  found: $f"; done
+    say "  hint: 'install --clean' removes them for a fresh install"
+    return "${#found[@]}"
+  fi
+  return 0
+}
+
+clean_existing() { # stop units, stash data, remove artifacts for a clean install.
+  # Preserved: canonical env (~/.config/frs/.env), state.json, gsb accounts,
+  # measurement ledger + catalog (stashed to FRS_HOME/backups; discovered.json
+  # restored post-install so AG/ctx labels survive the wipe).
+  local svc
+  for svc in redact-proxy opencode-free-bridge gemini-stealth-bridge; do
+    systemctl --user stop "$svc" >/dev/null 2>&1 || true
+    systemctl --user disable "$svc" >/dev/null 2>&1 || true
+  done
+  local stamp; stamp="$(date +%s)"
+  mkdir -p "$FRS_HOME/backups"
+  [ -f "$CARRIER_DIR/discovered.json" ] && cp "$CARRIER_DIR/discovered.json" "$FRS_HOME/backups/discovered.clean-$stamp.json"
+  [ -f "$CARRIER_DIR/catalog.json" ] && cp "$CARRIER_DIR/catalog.json" "$FRS_HOME/backups/catalog.clean-$stamp.json"
+  if [ -d "$GSB_DIR/accounts" ] && [ -n "$(ls -A "$GSB_DIR/accounts" 2>/dev/null)" ]; then
+    cp -a "$GSB_DIR/accounts" "$FRS_HOME/backups/gsb-accounts.clean-$stamp"
+  fi
+  rm -rf "$CARRIER_DIR" "$BRIDGE_DIR" "$GSB_DIR" "$HOME/.local/bin/gsb"
+  rm -f "$UNIT_DIR/redact-proxy.service" "$UNIT_DIR/opencode-free-bridge.service" \
+        "$UNIT_DIR/gemini-stealth-bridge.service"
+  systemctl --user daemon-reload
+  ok "clean slate: units stopped+removed, stack dirs removed"
+  ok "preserved: canonical .env, state.json; ledger/catalog/accounts stashed in backups/"
+}
+
 cmd_install() {
   local comps=(carrier) agents=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --components) IFS=',' read -ra comps <<< "$2"; shift 2;;
       --agents) IFS=',' read -ra agents <<< "$2"; shift 2;;
+      --clean) CLEAN=1; shift;;
       *) die "unknown install option: $1" ;;
     esac
   done
+  local pre_existing=0
+  detect_existing || pre_existing=$?
+  if [ "$pre_existing" -gt 0 ]; then
+    if [ "$CLEAN" = "1" ]; then
+      clean_existing
+    elif [ -t 0 ]; then
+      local a=""; read -rp "frs: remove existing stack for a clean install? [y/N] " a || a=""
+      case "$a" in y*|Y*) clean_existing ;; *) say "  keeping existing files (reinstall on top)" ;; esac
+    fi
+  fi
   # satellites imply the carrier
   case " ${comps[*]} " in *"opencode"*|*"gsb"*) grep -q carrier <<< "${comps[*]}" || comps+=("carrier");; esac
   step "install plan: ${comps[*]}${agents:+ | agents: ${agents[*]}}"

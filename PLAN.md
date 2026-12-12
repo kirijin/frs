@@ -182,3 +182,22 @@ quirk); the published raw.githubusercontent URL replaces it for real.
   - dead vars removed (COMPONENTS_ALL, GENERIC_NAMES, unused --yes).
 Batteries: bash -n + shellcheck -S warning on both scripts; adopt
 re-run live — state ["carrier","opencode","gsb"], message complete.
+
+## Preflight + clean reinstall round (2026-12-12)
+
+- `detect_existing()`: scans for pre-existing stack artifacts (dirs,
+  units, gsb binary) — always warns with a per-artifact list.
+- `install --clean`: stops+disables+removes units, wipes stack dirs
+  and gsb binary. PRESERVES: canonical env, state.json; stashes
+  discovered.json/catalog.json/gsb accounts to backups/ (discovered
+  restored post-install so AG/ctx labels survive the wipe).
+  Without --clean on a tty: interactive [y/N] prompt; non-tty: warn only.
+- Host reinstalled THROUGH frs: `install --clean --components
+  carrier,opencode,gsb --agents hermes` → EXIT:0. Fresh clone+overlay
+  (bun test/fingerprint/gate-drill), gsb v0.4.5 SHA256-verified,
+  carrier regression pass, env agents re-applied. Battery: 3/3 units,
+  68 models, opencode lane 12, AG-100 restored, health 10 PASS /
+  0 FAIL / 2 SKIP. gemini-web: 0 models pending user `frs.sh cookie`.
+- Credentials deleted on owner request: `~/.config/frs/env copy`
+  (live GSB key extract), `~/Downloads/gemini.google.com.cookies.json`
+  (stale session export).
