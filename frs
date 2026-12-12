@@ -107,7 +107,9 @@ fetch_stack() { # stack sources -> $CACHE/src
   RESOLVED_SHA="$( { git ls-remote "https://github.com/${repo}.git" "refs/heads/${REF}" "refs/tags/${REF}" "refs/tags/${REF}^{}" 2>/dev/null || true; } | awk '{print $1}' | tail -n 1 )"
   mkdir -p "$CACHE"
   local refpath="refs/heads/${REF}"
-  curl -fsSL -o /dev/null "https://codeload.github.com/${repo}/tar.gz/${refpath}" 2>/dev/null \
+  # HEAD probe (not a body download): picking heads-vs-tags must not cost a
+  # second full tarball transfer
+  curl -fsSI -o /dev/null "https://codeload.github.com/${repo}/tar.gz/${refpath}" 2>/dev/null \
     || refpath="refs/tags/${REF}"
   curl -fsSL --retry 3 --retry-delay 2 -o "$CACHE/stack.tar.gz" "https://codeload.github.com/${repo}/tar.gz/${refpath}" \
     || die "stack fetch failed from ${repo}@${REF} (network? repo private? ref exists?)"
