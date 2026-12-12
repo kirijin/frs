@@ -86,6 +86,13 @@ EOF
 }
 
 fetch_stack() { # stack sources -> $CACHE/src
+  if [ -n "${FRS_TREE:-}" ] && [ -d "$FRS_TREE" ]; then
+    # the bootstrap already downloaded this exact tree — seed the cache from
+    # it instead of a second codeload fetch
+    rm -rf "$CACHE/src"; mkdir -p "$CACHE/src"
+    cp -r "${FRS_TREE}/." "$CACHE/src/" && ok "stack sources from the bootstrap fetch (single download)"
+    return
+  fi
   if [ -n "${FRS_LOCAL:-}" ]; then
     rm -rf "$CACHE/src"; mkdir -p "$CACHE/src"
     cp -r "${FRS_LOCAL}/." "$CACHE/src/"

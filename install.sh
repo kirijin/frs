@@ -34,5 +34,6 @@ if [ -z "$found" ]; then
   echo "frs not found in fetched tree (wrong ref?)" >&2
   exit 1
 fi
-bash "$found" "$@"
+# hand the fetched tree to the manager: one download per install, not two
+FRS_TREE="$(dirname "$found")" bash "$found" "$@"
 exit $?
