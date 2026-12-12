@@ -21,8 +21,10 @@ import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-_cands = [HERE / "catalog.json", HERE / ".." / "catalog.json",
-           HERE / ".." / "templates" / "catalog.json"]
+_cands = [HERE / "catalog.json",          # carrier root (staged)
+           HERE / ".." / "catalog.json",    # carrier scripts/ subdir
+           HERE / ".." / "templates" / "catalog.json",   # pool-era layout
+           HERE / ".." / "stack" / "templates" / "catalog.json"]  # frs repo
 CATALOG = next((c.resolve() for c in _cands if c.exists()), _cands[0].resolve())
 ENV_PATHS = [pathlib.Path(p) for p in (
     [os.environ["REDACT_DOTENV"]] if os.environ.get("REDACT_DOTENV") else
