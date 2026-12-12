@@ -849,7 +849,7 @@ menu() {
     printf ' %s4%s) modify      %s8%s) uninstall   %s 0%s)  quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf '\n%sselect a number · enter = install with defaults%s\n' "$C_DIM" "$C_X"
     printf 'Choice: '
-    local ch; read -r ch </dev/tty 2>/dev/null || { say "(no tty — use: frs.sh <command>)"; exit 0; }
+    local ch; read -r ch 2>/dev/null </dev/tty || { say "(no tty — use: frs.sh <command>)"; exit 0; }
     case "$ch" in
       1) cmd_info ;;
       2) read -r -p "components [carrier,opencode,gsb]: " c </dev/tty
