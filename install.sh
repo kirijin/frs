@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
 # install.sh — bootstrap for the Free-Redacted Stack.
 #   curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
 # Fetches the repo tarball via codeload (LIVE — the raw.githubusercontent
@@ -9,6 +10,8 @@ REPO="${FRS_REPO:-kirijin/frs}"
 REF="${FRS_REF:-main}"
 tmpd="$(mktemp -d)"
 curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}" -o "$tmpd/src.tgz"
+TGZ_SIZE="$(wc -c < "$tmpd/src.tgz" | tr -d ' ')"
+[ "${TGZ_SIZE:-0}" -gt 10240 ] || { echo "fetched tarball too small (${TGZ_SIZE}B) — invalid download" >&2; rm -rf "$tmpd"; exit 1; }
 tar -xzf "$tmpd/src.tgz" -C "$tmpd"
 found=""
 for f in "$tmpd"/*/frs.sh; do

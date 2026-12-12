@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # frs.sh — Free-Redacted Stack installer & manager (Linux / systemd).
 # Invocable directly:  curl -fsSL https://raw.githubusercontent.com/kirijin/frs/main/install.sh | bash -s -- install
 # All state in ~/.config/frs/state.json; canonical keys in ~/.config/frs/.env.
@@ -45,6 +46,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # non-interactive shells (ssh cmd, cron) don't have them on PATH
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
+FRS_VERSION="1.0.0"
 DRY_RUN=0; FAILURES=0
 RESOLVED_SHA=""
 CLEAN=0
@@ -631,6 +633,7 @@ clean_existing() { # stop units, stash data, remove artifacts for a clean instal
 }
 
 cmd_install() {
+  case "${1:-}" in -h|--help) sed -n '/^  frs.sh install/,/^  #   add --clean/p' <(bash "$0" info) 2>/dev/null | head -4; exit 0;; esac
   local comps=(carrier) agents=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -648,13 +651,13 @@ cmd_install() {
     elif [ "$CLEAN" = "1" ]; then
       clean_existing
     elif [ -t 0 ]; then
-      local a=""; read -rp "frs: remove existing stack for a clean install? [y/N] " a || a=""
+      local a=""; read -t 30 -rp "frs: remove existing stack for a clean install? [y/N] " a || a=""
       case "$a" in y*|Y*) clean_existing ;; *) say "  keeping existing files (reinstall on top)" ;; esac
     fi
   fi
   # satellites imply the carrier
   case " ${comps[*]} " in *"opencode"*|*"gsb"*) grep -q carrier <<< "${comps[*]}" || comps+=("carrier");; esac
-  step "install plan: ${comps[*]}${agents:+ | agents: ${agents[*]}}"
+  step "install plan (frs v$FRS_VERSION): ${comps[*]}${agents:+ | agents: ${agents[*]}}"
   [ "$DRY_RUN" = "1" ] && { say "  DRY  nothing executed"; exit 0; }
   mkdir -p "$FRS_HOME"
   if have flock; then   # Q11: serialize mutating runs (double curl|sh races rm -rf/clone)
@@ -673,6 +676,24 @@ cmd_install() {
   install -m 755 "$CACHE/src/frs.sh" "$HOME/.local/bin/frs" \
     && ok "CLI staged: ~/.local/bin/frs (use it for all later commands)" \
     || warn "could not stage ~/.local/bin/frs"
+  # mark-dawn lesson: new LOGIN shells may not have ~/.local/bin on PATH
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) : ;;
+    *)
+      local rc_file
+      case "$(basename "${SHELL:-bash}")" in
+        zsh) rc_file="$HOME/.zshrc" ;;
+        bash) rc_file="$HOME/.bashrc" ;;
+        *) rc_file="$HOME/.profile" ;;
+      esac
+      if ! grep -qxF 'export PATH="$HOME/.local/bin:$PATH"' "$rc_file" 2>/dev/null; then
+        printf '\n# added by frs installer\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc_file"
+        ok "PATH: ~/.local/bin added to $rc_file (new shells)"
+      else
+        ok "PATH: ~/.local/bin already persisted in $rc_file"
+      fi
+      ;;
+  esac
   # B5: user units stop at logout without linger — the fresh-SSH-box trap
   if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != "yes" ]; then
     loginctl enable-linger 2>/dev/null && ok "linger enabled (units survive logout/reboot)" \

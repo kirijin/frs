@@ -59,9 +59,10 @@ with tempfile.TemporaryDirectory() as td:
                REDACT_RULES=os.path.join(td, "rules.json"),
                REDACT_DISCOVERED=os.path.join(td, "discovered.json"),
                REDACT_DOTENV=os.path.join(td, "no.env"),
-               # REDSRC points at the INSTALLED carrier: this is an install
-               # gate — from the repo it deliberately tests the deployed copy.
-               REDSRC=str(pathlib.Path.home() / ".redact-proxy"),
+               # REDSRC: the module copy to test. Default = the INSTALLED
+               # carrier (this is an install gate); CI overrides it to the
+               # repo checkout via the REDSRC env var.
+               REDSRC=os.environ.get("REDSRC", str(pathlib.Path.home() / ".redact-proxy")),
                REDACT_LISTEN="127.0.0.1:0")
     r = subprocess.run([sys.executable, "-c", run_py], capture_output=True, text=True, env=env)
     if r.returncode != 0:
