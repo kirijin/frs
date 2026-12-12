@@ -97,6 +97,30 @@ append-only block in each agent's dotenv (agent keys win; the frs
 block carries only keys the agent lacks). The carrier reads the
 canonical file directly (`REDACT_DOTENV`).
 
+## Status & roadmap (WIP)
+
+Outlined and designed, not fully polished yet — in the order they land:
+
+- **Windows installer** — a dedicated `frs-win.ps1` (schtasks service
+  pattern, TLS-certified python, no WSL). Groundwork exists:
+  `deploy/PLATFORMS.md` documents the measured win11 deploy; the
+  legacy `deploy/setup-win.ps1` carries the partial path.
+- **macOS installer** — a dedicated `frs-mac.sh` (launchd equivalents
+  of the three user units). Groundwork: `deploy/PLATFORMS.md` matrix;
+  the dispatch pattern is proven in the mark-dawn installer family.
+- **Cookie renewal UX** — `--capture` / `--renew` work, but the
+  capture-profile first-run flow (`--setup` → sign in once → renewals
+  without prompts) deserves a smoother guided path.
+- **AA Intelligence Index (`II-`) lane** — code is ready and gated on
+  an API key, but Artificial Analysis currently serves the models
+  list to Pro subscriptions only (403 measured). Waits on upstream
+  access, not on us.
+- **Agent integrations beyond hermes** — the append-only dotenv block
+  pattern extends to any agent dir; only `hermes` is wired today.
+- **v1.0 tag** — the installer carries `FRS_VERSION=1.0.0`; a git tag
+  lands after the platform installers do, so `FRS_REF=v1.0` becomes
+  the pinned production ref.
+
 ## Warnings
 
 - The `gemini-web` lane is **identity-bearing**: Google sees every
