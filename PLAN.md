@@ -476,3 +476,31 @@ VPN+tun — is it enforceable? is it in the warning note?"
   carries the fix hint (route opencode.ai direct, restart bridge);
   not live-demonstrated (host is in the passing state by design).
 - Wired into: frs.sh health (check), info WARNINGS, README warnings.
+
+## QU.md #0 round (2026-12-12, 88b6ef6 base)
+
+Owner: "cant we make a subdomain like frs.cache-node.online and then
+run install like curl -fsSL https://frs.cache-node.online | sh ??"
+
+Delivered. Implementation chain (each step verified):
+  1. Tokens probed: CF_WORKERS_API_TOKEN = Workers-AI read-only
+     (script PUT denied), CF_API_TOKEN = zone DNS write (redirect
+     rules + workers denied) -> DNS-only path via CF + origin serve
+     on the VPS (nginx already owns 80/443 there).
+  2. CF: A frs.cache-node.online -> 147.45.79.228, proxied=true.
+  3. Cert: zone SSL is strict, no wildcard — certbot DNS-01 via the
+     zone token (python3-certbot-dns-cloudflare on the VPS) issued
+     frs.cache-node.online LE cert. Renewals run on the VPS timer
+     against the same token (/root/.secrets/cloudflare.ini, 0600).
+  4. VPS nginx: NOT plain SNI routing — a stream block maps SNI ->
+     backends (default = xray REALITY, which rejected the unknown
+     SNI: the original 525/592 alerts). Added: map entry, upstream
+     frs_backend 127.0.0.1:8448, and a loopback ssl server block that
+     301s to the raw install.sh. (Two config hiccups fixed in place:
+     heredoc ate $request_uri; first redirect appended / -> raw 404.)
+  5. Verified: host curl|head shows install.sh; debian13 VM ran the
+     literal QU#0 one-liner -> 16 OKs, full stack green.
+Operational notes: the redirect target is raw (CDN lag applies to
+install.sh only, rarely changed); the Worker path remains available
+if a Workers-edit token is ever minted; cert renewals are automatic
+(certbot timer + DNS-01 with the zone token on the VPS).
