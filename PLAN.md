@@ -631,3 +631,26 @@ extension would: find cookie, export, import?"
   short-circuit quoted. Helpers extracted (cookie_lane_healthy,
   find_cookie_source, cookie_import_verified) — the ladder and the
   explicit --auto/--import paths share them.
+
+## cookie --bridge round (2026-12-12, b6edc52 base)
+
+Owner: "developer mode enabled — can you inject smth temporary to
+extract?" YES: dev-mode Load-unpacked is the one legitimate injection
+into the running daily browser. Shipped:
+
+- stack/frs-cookie-bridge/: MV3 extension (manifest+popup, ~30 lines),
+  one click -> chrome.cookies.getAll(google.com) -> POST JSON to
+  127.0.0.1:8765 (hardcoded loopback). HttpOnly session cookies ARE
+  included — the browser decrypts for its own API.
+- frs cookie --bridge: stages the extension to
+  ~/.config/frs/cookie-bridge, opens chrome://extensions, prints the
+  two-step load instructions, starts a one-shot listener (timeout
+  FRS_BRIDGE_TIMEOUT, default 300s), then cookie_import_verified
+  (backup -> import -> daemon restart -> probe -> rollback).
+- Demonstrated end-to-end minus the in-browser click (simulated the
+  extension POST): listener received 2 cookies, gsb rejected the fake
+  (no SNlM0e — its own validation), rollback restored the live
+  account, gemini-web lane live throughout. The untested link is the
+  chrome.cookies click itself — needs the user to Load unpacked once.
+- No-tty guard: --bridge is interactive by definition; headless falls
+  to --import/--auto with a named message.
