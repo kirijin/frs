@@ -254,3 +254,32 @@ Verification: bash -n + shellcheck -S warning clean; py_compile all;
 dry-run demos B1/B2; restore demo B3; prune demo Q6; union demo;
 host battery 3/3 units, 68 models, AG-100, health 10 PASS / 0 FAIL /
 2 SKIP. Mutation pass on test_ordering still open (single-test suite).
+
+## Second-pass audit round (2026-12-12, ef275a1 base)
+
+Fresh-eyes re-audit + closed the open mutation-testing item.
+
+- Mutation testing: 2 mutants planted in redactproxy (supplementary
+  order inverted; raw ctx numbers) — BOTH CAUGHT by test_ordering
+  (rc=1 ORDER FAIL). Suite discriminates its axes; not a rubber stamp.
+- Drift checks: overlay↔live bridge 0/8 drift, templates↔live 0/3.
+- ReDoS scan of rules.json shapes: no nested quantifiers; 15ms per
+  16KB hostile-ish body over all 27 shapes.
+- N1 [Required] deploy.sh staged from the retired pool layout —
+  6 broken path families (../templates/, ../scripts/, overlay at
+  $HERE/) + smoke.py. All repointed to stack/; full $HERE sweep
+  clean (one loop-var false positive). NOTE: the sweep itself caught
+  a 4th family the initial fix missed — sweep, don't spot-fix.
+- N2 [Nit] deploy.sh pin grepped the FIRST hex in MANIFEST (the local
+  overlay commit, not upstream) — pin always degraded to HEAD. Both
+  deploy.sh and frs.sh now anchor on 'at `<40hex>`' (upstream base
+  d34e342 verified extracted).
+- N3 [Required] FRS_REPO honored by install.sh but ignored by
+  fetch_stack (hardcoded REPO_DEFAULT). Fixed: fetch_stack honors
+  FRS_REPO. Demo: bogus repo -> FAIL names it; default -> fetches.
+- Consider (no fix without direction): client headers other than
+  Authorization pass through to upstreams (UA/cookies); loopback bind
+  mitigates. REF=main mutable in both fetchers (FRS_REF opts out).
+- Patterns captured into session-core §D: pipefail+glob `ls` exit-2
+  aborts; SIGPIPE from `| grep|head` half-executes the script under
+  test (bit twice this session).

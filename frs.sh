@@ -72,7 +72,8 @@ fetch_stack() { # stack sources -> $CACHE/src
     ok "stack sources from FRS_LOCAL=$FRS_LOCAL"
     return
   fi
-  local url="https://codeload.github.com/${REPO_DEFAULT}/tar.gz/refs/heads/${REF}"
+  local repo="${FRS_REPO:-$REPO_DEFAULT}"   # N3: honor the same override install.sh honors
+  local url="https://codeload.github.com/${repo}/tar.gz/refs/heads/${REF}"
   mkdir -p "$CACHE"
   curl -fsSL --retry 3 --retry-delay 2 -o "$CACHE/stack.tar.gz" "$url" \
     || die "stack fetch failed from $url (network? repo private?)"
@@ -226,8 +227,13 @@ install_opencode() {
     rm -rf "$BRIDGE_DIR"
     git clone --depth 50 https://github.com/azrinaldi/opencode-free-bridge.git "$BRIDGE_DIR" >/dev/null 2>&1 \
       && ok "upstream cloned" || { fail "clone failed (network?)"; return; }
-    git -C "$BRIDGE_DIR" checkout --quiet d34e3429a22f392c90e06884ab6a3d88b057ce75 2>/dev/null \
-      || warn "base pin d34e342 not in depth-50 clone — overlay on HEAD (gates decide)"
+    local base; base="$(grep -m1 -oE 'at .[0-9a-f]{40}' "$CACHE/src/stack/opencode-bridge-overlay/MANIFEST.md" 2>/dev/null | grep -oE '[0-9a-f]{40}')"
+    if [ -n "$base" ]; then
+      git -C "$BRIDGE_DIR" checkout --quiet "$base" 2>/dev/null \
+        || warn "base pin ${base:0:8} not in depth-50 clone — overlay on HEAD (gates decide)"
+    else
+      warn "no base hash in MANIFEST — overlay on HEAD (gates decide)"
+    fi
   else
     ok "bridge dir exists (FORCE=1 to re-clone)"
   fi

@@ -73,18 +73,19 @@ if [ "${SKIP_OPENCODE:-0}" != "1" ]; then
   fi
   if [ -d "$BRIDGE_DIR/.git" ]; then
     if [ "${FORCE:-0}" = "1" ]; then
-      BASE="$(grep -m1 -oE '[0-9a-f]{40}' "$HERE/opencode-bridge-overlay/MANIFEST.md" | head -1)"
+      BASE="$(grep -m1 -oE 'at .[0-9a-f]{40}' "$HERE/../stack/opencode-bridge-overlay/MANIFEST.md" | grep -oE '[0-9a-f]{40}')"
+      [ -n "$BASE" ] || warn "no base hash in MANIFEST — proceeding on HEAD; gates decide"
       if [ -n "$BASE" ]; then
         git -C "$BRIDGE_DIR" fetch --depth 1 origin "$BASE" >/dev/null 2>&1 \
           && git -C "$BRIDGE_DIR" checkout -q "$BASE" 2>/dev/null \
           && ok "pinned to verified base ${BASE:0:8}" \
           || warn "could not pin base ${BASE:0:8} — proceeding on HEAD; gates decide"
       fi
-      cp "$HERE/opencode-bridge-overlay/server.js" "$BRIDGE_DIR/server.js" \
-        && cp "$HERE/opencode-bridge-overlay/identity.js" "$BRIDGE_DIR/identity.js" \
-        && cp "$HERE/opencode-bridge-overlay/test/models-context.test.js" "$BRIDGE_DIR/test/" 2>/dev/null \
+      cp "$HERE/../stack/opencode-bridge-overlay/server.js" "$BRIDGE_DIR/server.js" \
+        && cp "$HERE/../stack/opencode-bridge-overlay/identity.js" "$BRIDGE_DIR/identity.js" \
+        && cp "$HERE/../stack/opencode-bridge-overlay/test/models-context.test.js" "$BRIDGE_DIR/test/" 2>/dev/null \
         && for f in egress-proxy.js gate-drill.js panel.js proxy.js transport-fingerprint.js tunnel-doctor.sh; do
-              cp "$HERE/opencode-bridge-overlay/$f" "$BRIDGE_DIR/$f"; done \
+              cp "$HERE/../stack/opencode-bridge-overlay/$f" "$BRIDGE_DIR/$f"; done \
         && ok "overlay applied (gate fixes + declared-ctx exposure)"
     else
       ok "existing install left untouched (FORCE=1 to re-pin + overlay)"
@@ -179,9 +180,9 @@ if [ "${SKIP_CARRIER:-0}" != "1" ]; then
   RP="$HOME_DIR/.redact-proxy"
   mkdir -p "$RP" "$HOME_DIR/.hermes"
   if [ "${FORCE:-0}" = "1" ] || [ ! -f "$RP/redactproxy.py" ]; then
-    cp "$HERE/../templates/catalog.json" "$HERE/../templates/routes.json" \
-       "$HERE/../templates/rules.json" "$HERE/../templates/redact-proxy.service" "$RP/" \
-      && cp "$HERE/../scripts/redactproxy.py" "$HERE/../scripts/test_ordering.py" "$RP/" \
+    cp "$HERE/../stack/templates/catalog.json" "$HERE/../stack/templates/routes.json" \
+       "$HERE/../stack/templates/rules.json" "$HERE/../stack/templates/redact-proxy.service" "$RP/" \
+      && cp "$HERE/../stack/redactproxy.py" "$HERE/../stack/test_ordering.py" "$RP/" \
       && ok "templates + code staged" || fail "staging failed"
   else
     ok "carrier files present (FORCE=1 to restage)"
@@ -216,7 +217,7 @@ for r in sorted(routes):
 EOF
   UNIT_DST="$HOME_DIR/.config/systemd/user/redact-proxy.service"
   if [ "${FORCE:-0}" = "1" ] || [ ! -f "$UNIT_DST" ]; then
-    cp "$HERE/../templates/redact-proxy.service" "$UNIT_DST" && ok "unit installed"
+    cp "$HERE/../stack/templates/redact-proxy.service" "$UNIT_DST" && ok "unit installed"
   else
     ok "unit already present (kept)"
   fi
@@ -237,7 +238,7 @@ fi
 # ---------------------------------------------------------------- smoke
 if [ "${SKIP_SMOKE:-0}" != "1" ]; then
   step "4. smoke suite (one real chat per keyed lane)"
-  python3 "$HERE/smoke.py" || FAILURES=$((FAILURES+1))
+  python3 "$HERE/../stack/smoke.py" || FAILURES=$((FAILURES+1))
 fi
 
 step "next: Hermes wiring (manual by design)"
