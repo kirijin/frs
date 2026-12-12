@@ -540,6 +540,7 @@ keys_resync() { # re-run env distribution after a canonical mutation
 }
 
 cmd_keys() {
+  env_init   # virgin box: create $FRS_HOME + canonical env before any keys work
   local sub="${1:-list}"; shift || true
   case "$sub" in
     list)
