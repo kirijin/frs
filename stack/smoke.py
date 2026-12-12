@@ -24,7 +24,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 _cands = [HERE / "catalog.json", HERE / ".." / "catalog.json",
            HERE / ".." / "templates" / "catalog.json"]
 CATALOG = next((c.resolve() for c in _cands if c.exists()), _cands[0].resolve())
-ENV_PATH = pathlib.Path(os.environ.get("REDACT_DOTENV", pathlib.Path.home() / ".hermes/.env"))
+ENV_PATHS = [pathlib.Path(p) for p in (
+    [os.environ["REDACT_DOTENV"]] if os.environ.get("REDACT_DOTENV") else
+    [pathlib.Path.home() / ".config/frs/.env",   # frs canonical (default)
+     pathlib.Path.home() / ".hermes/.env"]       # pre-frs fallback
+)]
 BODY = {"messages": [{"role": "user", "content": "Reply with exactly: OK"}],
         "max_tokens": 400}
 
@@ -33,14 +37,15 @@ DISPLAY_TAG = re.compile(r"\s\[.*$")
 
 def load_env():
     env = {}
-    try:
-        for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, _, v = line.partition("=")
-                env.setdefault(k.strip(), v.strip())
-    except OSError:
-        pass
+    for path in ENV_PATHS:
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, _, v = line.partition("=")
+                    env.setdefault(k.strip(), v.strip())   # first source wins
+        except OSError:
+            pass
     return env
 
 
