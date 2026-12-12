@@ -581,3 +581,25 @@ Owner: "we have frs.sh anymore, only frs now! consistency, man!!"
   three machines match them), the fetch sanity check.
 - Verified: zero `frs.sh` hits in info/status/error OUTPUT surfaces;
   new wording live; host + debian13 + fedora43 restaged to 15582be.
+
+## cookie --auto round (2026-12-12, dec9b23 base)
+
+Owner: "'frs cookie --import' can you make it automatic or at least
+semi-? to do it i had to install extension, download json and paste
+the path."
+
+- `frs cookie --auto`: discovery (newest Cookie-Editor JSON in
+  ~/Downloads with google-domain cookies, newest-first via find
+  -printf; fallback: local browser cookie DBs) -> backup live acc1 ->
+  import -> daemon restart -> probe -> on success delete the source
+  (live credential), on ANY failure restore the previous account and
+  keep the source. Guide updated: --auto is the recommended first
+  path; the only manual act left is clicking Export.
+- Demonstrated with planted fakes (live acc1 protected by backup):
+  discovery found '2/3 google cookies'; gsb's own import validation
+  rejected structural fakes with precise reasons (no SAPISID; no
+  SNlM0e -> 'expired or incomplete') — the first safety layer; the
+  frs rollback (probe-fail -> restore) is the second. Lane live
+  throughout, acc1 hash identical, source kept on failure.
+- SC2045 fix: newest-first via find -printf + sort, not ls parsing.
+- VMs restaged to 0b2ead8 (both have --auto).
