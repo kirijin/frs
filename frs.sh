@@ -41,6 +41,9 @@ fail() { printf '  FAIL %s\n' "$*"; FAILURES=$((FAILURES+1)); }
 die()  { fail "$*"; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# this tool installs INTO ~/.local/bin (gsb, frs) and ~/.bun/bin (bun) —
+# non-interactive shells (ssh cmd, cron) don't have them on PATH
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
 DRY_RUN=0; FAILURES=0
 RESOLVED_SHA=""
