@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# frs.sh — Free-Redacted Stack installer & manager (Linux / systemd).
+# frs — Free-Redacted Stack installer & manager (Linux / systemd).
 # Entry:  curl -fsSL https://frs.cache-node.online | sh   (interactive menu; args passthrough)
 # All state in ~/.config/frs/state.json; canonical keys in ~/.config/frs/.env.
 set -Eeuo pipefail
@@ -102,7 +102,7 @@ fetch_stack() { # stack sources -> $CACHE/src
     || die "stack fetch failed from $url (network? repo private?)"
   rm -rf "$CACHE/src"; mkdir -p "$CACHE/src"
   tar -xzf "$CACHE/stack.tar.gz" -C "$CACHE/src" --strip-components=1
-  [ -f "$CACHE/src/frs.sh" ] || die "fetched tree has no frs.sh — wrong ref?"
+  [ -f "$CACHE/src/frs" ] || die "fetched tree has no frs — wrong ref?"
   ok "stack sources fetched (ref $REF${RESOLVED_SHA:+, commit ${RESOLVED_SHA:0:8}})"
 }
 
@@ -909,7 +909,7 @@ cmd_install() {
   # install(1) follows symlinks and would overwrite the link TARGET.
   mkdir -p "$HOME/.local/bin"
   rm -f "$HOME/.local/bin/frs"
-  install -m 755 "$CACHE/src/frs.sh" "$HOME/.local/bin/frs" \
+  install -m 755 "$CACHE/src/frs" "$HOME/.local/bin/frs" \
     && ok "CLI staged: ~/.local/bin/frs (use it for all later commands)" \
     || warn "could not stage ~/.local/bin/frs"
   # mark-dawn lesson: new LOGIN shells may not have ~/.local/bin on PATH

@@ -7,8 +7,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: syntax + lint + compile
         run: |
-          bash -n frs.sh install.sh deploy/deploy.sh
-          shellcheck -S warning frs.sh install.sh deploy/deploy.sh
+          bash -n frs install.sh deploy/deploy.sh
+          shellcheck -S warning frs install.sh deploy/deploy.sh
           python3 -m py_compile stack/redactproxy.py stack/smoke.py stack/test_ordering.py stack/aa-fetch.py stack/agentic-probe.py
       - name: fleet-order regression (against the repo checkout)
         run: REDSRC="$GITHUB_WORKSPACE/stack" python3 stack/test_ordering.py

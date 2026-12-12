@@ -141,8 +141,8 @@ Outlined and designed, not fully polished yet — in the order they land:
 
 ## Layout
 
-    install.sh   bootstrap: fetches frs.sh from the pinned ref, execs it
-    frs.sh       the CLI (all commands above + interactive menu)
+    install.sh   bootstrap: fetches the frs CLI from the pinned ref, execs it
+    frs          the CLI (all commands above + interactive menu)
     stack/       runtime sources: carrier proxy, templates, smoke,
                  ordering regression, AG probe, AA fetch, management
                  skill, bridge overlay (vendored fixes, MANIFEST pin)
