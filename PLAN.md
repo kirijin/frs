@@ -562,6 +562,8 @@ short-domain default round had inverted this.
   interactive tty (script pty): menu -> 2 -> enters -> full install
   -> back to menu; debian13 over ssh -tt: menu renders through the
   real short domain, '0' quits.
-- Cosmetic: /dev/tty read error silenced (redirect order).
+- Cosmetic: /dev/tty read error silenced — redirections apply
+  left-to-right, so 2>/dev/null must come BEFORE </dev/tty or the
+  failed redirect prints to the outer stderr (verified clean).
 - Raw CDN lag struck again during verification (pre-revert install.sh
   served for minutes) — poll-verified before concluding.
