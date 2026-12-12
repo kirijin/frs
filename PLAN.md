@@ -437,3 +437,9 @@ give it." Root cause: bare `frs cookie` silently launched gsb --login
   are the other safe sources.
 - Demo: guide quoted; --bogus -> usage; --import missing -> named
   error. Restaged to ~/.local/bin/frs via install.
+
+- Follow-up (same round): `have gsb` died 'gsb not installed' on
+  debian13 via ssh — the binary WAS present at ~/.local/bin/gsb but
+  non-interactive shells (ssh cmd, cron) lack ~/.local/bin on PATH.
+  Fixed: frs.sh self-extends PATH (~/.local/bin + ~/.bun/bin) at
+  startup. Verified on both VMs: `frs cookie` shows the guide.
