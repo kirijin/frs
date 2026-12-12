@@ -71,7 +71,9 @@ def main():
             unmatched.append(mid)
             entry.pop("aa_ii", None)      # stale score out when AA drops/renames
             entry.pop("aa_ver", None)
-    DISCOVERED.write_text(json.dumps(ledger, indent=1))
+    tmp = DISCOVERED.with_suffix(".json.tmp")   # Q1: atomic ledger write
+    tmp.write_text(json.dumps(ledger, indent=1), encoding="utf-8")
+    os.replace(tmp, DISCOVERED)
     print(f"AA models: {len(data)} | matched to fleet: {matched}/{len(ledger)}")
     print(f"unmatched (no II shown): {', '.join(sorted(unmatched)[:8])}{' …' if len(unmatched) > 8 else ''}")
     print("restart the carrier to re-render labels: systemctl --user restart redact-proxy")

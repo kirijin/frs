@@ -1,4 +1,5 @@
-# setup-win.ps1 — Windows deploy for the free-model access stack (partial path:
+﻿# setup-win.ps1 — Windows deploy for the free-model access stack (partial path:
+# LEGACY (2026-12-12): superseded by frs.sh (env: ~/.config/frs/.env).
 # gsb satellite + redact-proxy carrier; opencode-free-bridge is Linux/macOS only).
 # Run from the stack folder: powershell -ExecutionPolicy Bypass -File setup-win.ps1
 $ErrorActionPreference = 'Stop'

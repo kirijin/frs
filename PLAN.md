@@ -201,3 +201,56 @@ re-run live — state ["carrier","opencode","gsb"], message complete.
 - Credentials deleted on owner request: `~/.config/frs/env copy`
   (live GSB key extract), `~/Downloads/gemini.google.com.cookies.json`
   (stale session export).
+
+## Coda audit round (2026-12-12) — deepest audit, all findings fixed
+
+Audit: full reads (frs.sh 667L, redactproxy.py 803L, smoke, ordering,
+probes, aa-fetch, deploy/, overlay MANIFEST), six axes, FP triage.
+
+- B1 [Critical] --dry-run install --clean wiped for real (clean ran
+  before the DRY exit). Fixed: DRY branch says what it would do.
+  Demo: scratch HOME, 6 planted artifacts -> all intact after dry-run.
+- B2 [Critical] --dry-run uninstall removed unit files (DRY check was
+  mid-function). Fixed: guard at top. Demo: same scratch, units intact.
+- B3 [Required] ledger-restore was claimed but not wired. Fixed:
+  cmd_install restores newest discovered.clean-*.json when the fresh
+  install has no ledger (never clobbers newer data). Demo: scratch
+  install w/ planted stash -> "measurement ledger restored" + content.
+- B4 [Required] info heredoc literal \n. Fixed; probed clean output.
+- Q1 [Required] atomic ledger writes (tmp+os.replace) in carrier,
+  agentic-probe, aa-fetch — concurrent external reads can no longer
+  see truncated JSON (the loss the disk-merge couldn't prevent).
+- Q2 [Required] DISCOVERED swap-in (rebind) instead of clear+update —
+  no empty-window reads by request threads.
+- Q3 env.sh exports quoted (single-quoted values).
+- Q4 uninstall now stashes the ledger (restored by next install).
+- Q5 reinstall carries agents from state (menu item included).
+- Q6 prune_backups: newest 5 per pattern. Demo: 7 dummies -> 5.
+- Q7 bun installer failure no longer aborts the whole install.
+- Q8 deploy/ marked LEGACY (banners in all 5 files) — env strategy
+  differs from frs.sh.
+- Q9 MANIFEST base pin enforced on fresh clones (warn + gates decide
+  when the pin is outside the depth-50 window).
+- Q10 tools-unsupported verdict now requires the upstream error to
+  name tools; dead `key` param removed from ask()/probes.
+- H1 README.md written; H2 LICENSE = AGPL-3 (inherited from the-pool
+  lineage); H3 .gitignore added.
+- H8 (found during fix, mark-dawn pitfall) setup-win/fixup-win .ps1
+  had non-ASCII without UTF-8 BOM -> BOM added.
+- NEW during fix: prune_backups' unguarded `ls` exited 2 on a
+  non-matching glob and, under pipefail+set -e, aborted installs
+  after env_agents (state_set skipped). Fixed with `|| true` guards;
+  demonstrated rc=0.
+- NEW during fix: `install --components carrier` shrank
+  state.components, erasing running satellites. Fixed: union with
+  known components. Demo: adopt(3) -> carrier-only install -> state
+  keeps all 3.
+
+Known post-fix host events (agent tooling, not code): two verification
+pipelines SIGPIPE-killed frs.sh mid-run (grep|head) — session-core's
+pipe rule; stack repaired by re-running install, battery green.
+
+Verification: bash -n + shellcheck -S warning clean; py_compile all;
+dry-run demos B1/B2; restore demo B3; prune demo Q6; union demo;
+host battery 3/3 units, 68 models, AG-100, health 10 PASS / 0 FAIL /
+2 SKIP. Mutation pass on test_ordering still open (single-test suite).

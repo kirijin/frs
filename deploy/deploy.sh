@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# LEGACY (2026-12-12): superseded by frs.sh as the canonical installer/manager.
+# Kept for Windows/macOS reference until dedicated platform scripts land.
+# NOTE: this script wires ~/.hermes/.env; frs.sh uses ~/.config/frs/.env.
 # deploy.sh — one-shot fresh-system deploy of the free-model access stack:
 #   opencode-free-bridge (:20129) -> gemini-stealth-bridge (:20133)
 #   -> redact-proxy carrier (:8130) -> smoke suite.

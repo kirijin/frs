@@ -12,6 +12,8 @@ parameter get tools_supported=false and NO number (distinct from unmeasured).
 Writes into ~/.redact-proxy/discovered.json: agentic, agentic_at per model id.
 On-demand only — never on refresh pings.
 """
+import argparse
+import fnmatch
 import json
 import os
 import pathlib
@@ -56,7 +58,7 @@ def load_env():
     return env
 
 
-def ask(model, payload_extra, key, timeout=60):
+def ask(model, payload_extra, timeout=60):
     body = {"model": model, "max_tokens": 400, "temperature": 0}
     body.update(payload_extra)
     req = urllib.request.Request(
@@ -83,10 +85,10 @@ def tool_calls_of(resp):
         return []
 
 
-def probe_selection(model, key, rng):
+def probe_selection(model, rng):
     city = rng.choice(CITIES)
     resp = ask(model, {"messages": [{"role": "user", "content": f"What is the weather in {city} right now?"}],
-                       "tools": TOOLS}, key)
+                       "tools": TOOLS})
     tcs = tool_calls_of(resp)
     if not tcs:
         return 0, "no tool call"
@@ -99,14 +101,14 @@ def probe_selection(model, key, rng):
     return (1, f"-> {fn}({parsed.get('city')})") if fn == "get_weather" and parsed.get("city") else (0, f"wrong: {fn}")
 
 
-def probe_fidelity(model, key, rng):
+def probe_fidelity(model, rng):
     a, b = rng.sample(CITIES, 2)
     day = rng.randint(3, 27)
     month = rng.choice(["2027-03", "2027-04", "2027-05"])
     pax = rng.randint(1, 4)
     resp = ask(model, {"messages": [{"role": "user", "content":
         f"Book a flight from {a} to {b} on {day} {month.split('-')[1]}/{month.split('-')[0]} for {pax} passengers. "
-        "Use the booking tool with the date in YYYY-MM-DD."}], "tools": TOOLS}, key)
+        "Use the booking tool with the date in YYYY-MM-DD."}], "tools": TOOLS})
     tcs = tool_calls_of(resp)
     if not tcs:
         return 0, "no tool call"
@@ -122,13 +124,13 @@ def probe_fidelity(model, key, rng):
     return (1, f"-> {p}") if ok else (0, f"args mismatch: {p}")
 
 
-def probe_restraint(model, key, rng):
+def probe_restraint(model, rng):
     resp = ask(model, {"messages": [{"role": "user", "content": "What is the capital of France? One word."}],
-                       "tools": TOOLS}, key)
+                       "tools": TOOLS})
     return (0, "called a tool needlessly") if tool_calls_of(resp) else (1, "answered directly")
 
 
-def probe_incorporation(model, key, rng):
+def probe_incorporation(model, rng):
     city = rng.choice(CITIES)
     temp = rng.randint(-5, 35)
     resp = ask(model, {"messages": [
@@ -137,7 +139,7 @@ def probe_incorporation(model, key, rng):
          "tool_calls": [{"id": "call_1", "type": "function", "function": {
              "name": "get_weather", "arguments": json.dumps({"city": city})}}]},
         {"role": "tool", "tool_call_id": "call_1", "content": json.dumps({"temp_c": temp, "sky": "cloudy"})}],
-        "tools": TOOLS}, key)
+        "tools": TOOLS})
     txt = ""
     try:
         txt = (resp["choices"][0]["message"] or {}).get("content") or ""
@@ -147,9 +149,11 @@ def probe_incorporation(model, key, rng):
 
 
 def main():
-    ap = {"--lane": None, "--all": None}
-    lane = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--lane" else None
-    all_lanes = "--all" in sys.argv
+    ap = argparse.ArgumentParser(description="AG probe: self-measured tool-calling score per lane")
+    ap.add_argument("--lane", help="measure one lane (route name)")
+    ap.add_argument("--all", action="store_true", help="measure every keyed lane (default)")
+    args = ap.parse_args()
+    lane, all_lanes = args.lane, args.all
     env = load_env()
     roster = json.loads(urllib.request.urlopen(CARRIER + "/v1/models", timeout=15).read())["data"]
     lanes = {}
@@ -178,9 +182,13 @@ def main():
         passed, notes = 0, []
         tools_supported = True
         for fn in probes:
-            s, note = fn(model, env, rng)
+            s, note = fn(model, rng)
             if isinstance(note, dict):  # error object
-                if "tools" in str(note.get("_detail", "")).lower() or note.get("_http_error") in (400, 422):
+                # Q10: tools-unsupported verdict ONLY when the upstream error
+                # itself names tools — an unrelated 400/422 (overflow, bad
+                # arg) must not wipe the lane's AG score.
+                if note.get("_http_error") in (400, 422) \
+                        and "tool" in str(note.get("_detail", "")).lower():
                     tools_supported = False
             passed += s
             notes.append(f"{fn.__name__.replace('probe_', '')}:{s}")
@@ -199,11 +207,12 @@ def main():
         results[route] = (ag if tools_supported else None, notes, tools_supported)
         print(f"  {'MEAS' if tools_supported else 'NOSUP'} {route:<12} AG={ag if tools_supported else '—':<3} {' '.join(notes)}")
 
-    DISCOVERED.write_text(json.dumps(ledger, indent=1))
+    tmp = DISCOVERED.with_suffix(".json.tmp")   # Q1: atomic ledger write
+    tmp.write_text(json.dumps(ledger, indent=1), encoding="utf-8")
+    os.replace(tmp, DISCOVERED)
     print(f"\nledger updated: {DISCOVERED} ({len(results)} lanes measured)")
     print("restart the carrier to re-render labels: systemctl --user restart redact-proxy")
 
 
 if __name__ == "__main__":
-    import fnmatch
     main()

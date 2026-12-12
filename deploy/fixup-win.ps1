@@ -1,4 +1,5 @@
-# fixup-win.ps1 — register the stack as scheduled tasks (survives SSH session
+﻿# fixup-win.ps1 — register the stack as scheduled tasks (survives SSH session
+# LEGACY (2026-12-12): superseded by frs.sh (env: ~/.config/frs/.env).
 # end, unlike sshd child processes) and start them.
 $ErrorActionPreference = 'Continue'
 $py  = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'

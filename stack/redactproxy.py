@@ -374,6 +374,7 @@ def save_discovered():
     aa-fetch) add fields (agentic, aa_ii) between discovery passes, and a
     blind memory-dump used to silently drop them (field-level merge, memory
     wins on conflicts)."""
+    global DISCOVERED
     now = time.time()
     disk = {}
     try:
@@ -393,10 +394,17 @@ def save_discovered():
                 merged[mid] = {**merged[mid], **entry}
             else:
                 merged[mid] = entry
-    DISCOVERED.clear()
-    DISCOVERED.update(merged)
-    with open(DISCOVER_PATH, "w", encoding="utf-8") as f:
-        json.dump(merged, f, indent=1)
+    # Q2: rebind (atomic pointer swap) instead of clear+update — request
+    # threads never observe an empty/partial dict mid-save. Single in-process
+    # writer (discovery_loop), so no mutation can land on an orphaned dict.
+    # Q1: tmp + os.replace — a concurrent external read (agentic-probe,
+    # aa-fetch) can never see truncated JSON.
+    with _DISCOVER_LOCK:
+        tmp = DISCOVER_PATH.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(merged, f, indent=1)
+        os.replace(tmp, DISCOVER_PATH)
+    DISCOVERED = merged
 
 
 def load_discovered():
@@ -613,6 +621,7 @@ def redact_json(obj, hits):
 
 
 _AUDIT_LOCK = threading.Lock()
+_DISCOVER_LOCK = threading.Lock()
 
 
 def audit(upstream_path, hits, req_len, status, body=b"", attempt=1):

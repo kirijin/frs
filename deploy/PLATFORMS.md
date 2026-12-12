@@ -1,3 +1,5 @@
+> **LEGACY (2026-12-12):** superseded by `frs.sh` as the canonical installer/manager. Kept for Windows/macOS reference until dedicated platform scripts land. Env strategy differs: this doc wires `~/.hermes/.env`; frs.sh uses `~/.config/frs/.env`.
+
 # Platform deployment paths — Windows and macOS
 
 Theoretical deployment paths for the free-model access stack outside Linux.
