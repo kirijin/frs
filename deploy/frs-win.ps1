@@ -100,7 +100,7 @@ Ok "stack fetched ($Ref)"
 # ---- 5. stage (flat at the stack root)
 Step "5. stage"
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
-foreach ($f in @('redactproxy.py','test_ordering.py','test_failover_guard.py','test_compaction.py','smoke.py','agentic-probe.py','aa-fetch.py')) {
+foreach ($f in @('redactproxy.py','frsman.py','test_ordering.py','test_failover_guard.py','test_compaction.py','smoke.py','agentic-probe.py','aa-fetch.py')) {
   $src = Join-Path $stage "stack\$f"
   if (Test-Path $src) { Copy-Item $src (Join-Path $Root $f) -Force }
 }

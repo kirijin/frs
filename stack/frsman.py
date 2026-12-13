@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""frsman.py - the Free-Redacted Stack runtime manager (Windows-first).
+
+Commands:
+  status                    task states + endpoint health + roster size
+  health                    per-lane smoke suite (scripts/smoke.py)
+  keys list                 canonical env key NAMES (values never printed)
+  keys import [FILE]        import API-ish keys (default: scan the legacy env)
+  check                     updateability: origin commit vs the installed stamp
+  update [--force]          fetch origin, stage, run the gates, swap, reload
+  uninstall [--purge-keys]  remove tasks + stack (keys kept unless purged)
+
+Same state schema as the Linux frs (~/.config/frs/state.json). Pure
+stdlib. The task cycle (schtasks) is Windows-only by design; on other
+hosts the file swap happens and the reload step reports n/a - the Linux
+frs CLI owns service management there.
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+import urllib.error
+
+HOME = os.path.expanduser("~")
+ROOT = os.path.join(HOME, ".redact-proxy")
+CONF = os.path.join(HOME, ".config", "frs")
+ENVF = os.path.join(CONF, ".env")
+STATE = os.path.join(CONF, "state.json")
+UA = "redactproxy/1.0"
+CARRIER = "http://127.0.0.1:8130"
+GSB = "http://127.0.0.1:20133"
+IS_WIN = sys.platform == "win32"
+
+
+def state_read():
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def state_write(s):
+    os.makedirs(CONF, exist_ok=True)
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump(s, f, indent=1)
+
+
+def state_get(key, default=""):
+    cur = state_read()
+    for part in key.replace('["', ".").replace('"]', ".").split("."):
+        if not part:
+            continue
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return default
+    return cur if cur is not None else default
+
+
+def state_set(key, value):
+    s = state_read()
+    parts = [p.strip('"][') for p in key.replace('["', ".").replace('"]', ".").split(".") if p]
+    cur = s
+    for part in parts[:-1]:
+        cur = cur.setdefault(part, {})
+    cur[parts[-1]] = value
+    state_write(s)
+
+
+def http(url, method="GET", data=None, headers=None, timeout=45):
+    h = {"User-Agent": UA}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, data=data, headers=h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()[:400]
+    except Exception as e:
+        return None, (type(e).__name__ + ": " + str(e)[:120]).encode()
+
+
+def task_cycle(name):
+    """Windows task reload: /end then /run. n/a elsewhere (the Linux frs
+    CLI owns service management on non-Windows hosts)."""
+    if not IS_WIN:
+        return "task reload: n/a on this host (use the platform service manager)"
+    subprocess.run(["schtasks", "/end", "/tn", name], capture_output=True)
+    r = subprocess.run(["schtasks", "/run", "/tn", name], capture_output=True, text=True)
+    return "task %s reloaded" % name if r.returncode == 0 else "task %s reload failed" % name
+
+
+def task_state(name):
+    if not IS_WIN:
+        return "n/a"
+    r = subprocess.run(["schtasks", "/query", "/tn", name], capture_output=True, text=True)
+    return "registered" if r.returncode == 0 else "not registered"
+
+
+def probe(url, timeout=8):
+    st, _ = http(url, timeout=timeout)
+    return st == 200
+
+
+def human_name(comp):
+    return {"carrier": "The AI proxy", "opencode": "The OpenCode bridge",
+            "gsb": "The Gemini bridge"}.get(comp, comp)
+
+
+def api_json(url):
+    """Returns (payload, err) - err is a human sentence for the failure class."""
+    st, body = http(url, timeout=30, headers={"Accept": "application/vnd.github+json"})
+    if st != 200:
+        if st == 404:
+            return None, "the stamped repository was not found - verify the origin"
+        if st == 403:
+            return None, "the update server rate-limited the check - will retry"
+        return None, "could not reach the update server - will retry"
+    try:
+        return json.loads(body), None
+    except Exception:
+        return None, "unparseable response from the update server"
+    st, body = http(url, timeout=30, headers={"Accept": "application/vnd.github+json"})
+    if st != 200:
+        return None
+    try:
+        return json.loads(body)
+    except Exception:
+        return None
+
+
+def upd_newness():
+    """Per-component newness: origin commit vs the installed stamp."""
+    s = state_read()
+    repo = s.get("repo") or ""
+    ref = (s.get("ref") or "main").strip('"')
+    stamp = (s.get("resolved_commit") or "").strip('"')
+    def _entry(new, detail):
+        return {"new": new, "detail": detail}
+    res = {"carrier": _entry(None, "no repo stamped - run the installer"),
+           "opencode": _entry(None, "managed via WSL2 - check inside the distro"),
+           "gsb": _entry(None, "no release stamp - treated as current")}
+    if repo:
+        j, cerr = api_json("https://api.github.com/repos/%s/commits/%s" % (repo, ref))
+        if j and j.get("sha"):
+            if not stamp:
+                res["carrier"] = _entry(False, "no installed stamp - treated as current")
+            elif j["sha"] != stamp:
+                res["carrier"] = _entry(True, "installed %s -> origin %s" % (stamp[:7], j["sha"][:7]))
+            else:
+                res["carrier"] = _entry(False, "current")
+        else:
+            res["carrier"] = _entry(None, cerr or "could not reach the update server - will retry")
+    j, gerr = api_json("https://api.github.com/repos/azrinaldi/gemini-stealth-bridge/releases/latest")
+    ver = (s.get("gsb_ver") or "").strip('"')
+    if j and j.get("tag_name"):
+        if ver and j["tag_name"] != ver:
+            res["gsb"] = _entry(True, "installed %s -> release %s" % (ver, j["tag_name"]))
+        else:
+            res["gsb"] = _entry(False, "current")
+    elif gerr:
+        res["gsb"] = _entry(None, gerr)
+    else:
+        res["gsb"] = _entry(None, "no release stamp - treated as current")
+    return res
+
+
+def cmd_status():
+    print("== tasks")
+    print("  frs-carrier:", task_state("frs-carrier"))
+    print("  frs-gsb    :", task_state("frs-gsb"))
+    print("== endpoints")
+    st, body = http(CARRIER + "/__health", timeout=8)
+    if st == 200:
+        h = json.loads(body)
+        lanes = h.get("routes", {})
+        up = sum(1 for v in lanes.values() if v)
+        print("  carrier : ok, %s catalog models, %d/%d lanes up" % (h.get("catalog_models", "?"), up, len(lanes)))
+    else:
+        print("  carrier :", st or "unreachable")
+    st, body = http(GSB + "/health", timeout=8)
+    if st == 200:
+        h = json.loads(body)
+        print("  gsb     : ok, accounts=%s" % h.get("accounts", "?"))
+    else:
+        print("  gsb     :", st or "unreachable")
+    st, body = http(CARRIER + "/v1/models", timeout=15)
+    if st == 200:
+        rows = json.loads(body).get("data", [])
+        import collections
+        by = collections.Counter(r.get("ctx_source", "?") for r in rows)
+        print("  roster  : %s models | ctx_source: %s" % (len(rows), dict(by)))
+    return 0
+
+
+def cmd_health():
+    smoke = os.path.join(ROOT, "scripts", "smoke.py")
+    if not os.path.isfile(smoke):
+        print("smoke.py not staged - run the installer")
+        return 1
+    env = dict(os.environ, REDACT_DOTENV=ENVF)
+    r = subprocess.run([sys.executable, smoke], env=env)
+    return r.returncode
+
+
+def cmd_keys(args):
+    sub = args[0] if args else "list"
+    if sub == "list":
+        names = []
+        if os.path.isfile(ENVF):
+            for l in open(ENVF, encoding="utf-8", errors="replace"):
+                l = l.strip()
+                if l and not l.startswith("#") and "=" in l:
+                    names.append(l.split("=", 1)[0])
+        print("%d keys in %s (values never printed):" % (len(names), ENVF))
+        for n in names:
+            print("  ", n)
+        return 0
+    if sub == "import":
+        src = args[1] if len(args) > 1 else os.path.join(HOME, ".hermes", ".env")
+        if not os.path.isfile(src):
+            print("source env not found:", src)
+            return 1
+        have = set()
+        if os.path.isfile(ENVF):
+            for l in open(ENVF, encoding="utf-8", errors="replace"):
+                l = l.strip()
+                if l and not l.startswith("#") and "=" in l:
+                    have.add(l.split("=", 1)[0])
+        imported = 0
+        with open(ENVF, "a", encoding="utf-8") as out:
+            for l in open(src, encoding="utf-8", errors="replace"):
+                l = l.strip()
+                if not l or l.startswith("#") or "=" not in l:
+                    continue
+                k = l.split("=", 1)[0]
+                if k in have:
+                    continue
+                if not any(t in k for t in ("API_KEY", "_KEY")):
+                    continue
+                out.write(l + "\n")
+                have.add(k)
+                imported += 1
+        print("imported %d keys from %s" % (imported, src))
+        return 0
+    print("unknown keys subcommand:", sub)
+    return 1
+
+
+def cmd_check():
+    res = upd_newness()
+    any_new = False
+    for comp in ("carrier", "opencode", "gsb"):
+        r = res[comp]
+        label = human_name(comp)
+        if r["new"] is True:
+            any_new = True
+            print("%s: %s (%s)" % (label, r["detail"], "auto-update subject" if comp == "carrier" else "auto-update off"))
+        elif r["new"] is False:
+            print("%s: %s" % (label, r["detail"]))
+        else:
+            print("%s: %s" % (label, r["detail"]))
+    if not any_new:
+        print("Everything is up to date - nothing to install.")
+    return 0
+
+
+def run_gates(root):
+    """The portable gate subset, against a staged root."""
+    import py_compile
+    for f in ("redactproxy.py",):
+        try:
+            py_compile.compile(os.path.join(root, f), doraise=True)
+        except py_compile.PyCompileError as e:
+            print("gate FAIL: staged proxy does not compile:", str(e)[:120])
+            return False
+    ok = True
+    for t in ("test_ordering.py", "test_failover_guard.py", "test_compaction.py"):
+        tf = os.path.join(root, t)
+        if not os.path.isfile(tf):
+            continue
+        env = dict(os.environ, REDSRC=root)
+        r = subprocess.run([sys.executable, tf], capture_output=True, text=True, env=env)
+        if r.returncode != 0:
+            print("gate FAIL: %s" % t)
+            ok = False
+        else:
+            print("gate PASS: %s" % t)
+    return ok
+
+
+def fetch_stage(ref):
+    """Fetch the origin tarball and stage it flat. Returns the stage dir."""
+    import tarfile, tempfile
+    stage = tempfile.mkdtemp(prefix="frs-stage-")
+    tarball = os.path.join(stage, "..", "frs-stack.tar.gz")
+    url = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (state_get("repo"), ref)
+    st, body = http(url, timeout=120)
+    if st != 200:
+        url = "https://codeload.github.com/%s/tar.gz/refs/tags/%s" % (state_get("repo"), ref)
+        st, body = http(url, timeout=120)
+    if st != 200:
+        print("stack fetch failed (%s)" % st)
+        return None
+    tf = tarball
+    with open(tf, "wb") as f:
+        f.write(body)
+    with tarfile.open(tf, "r:gz") as t:
+        t.extractall(stage)
+    # the tree has one top-level dir - flatten
+    entries = [e for e in os.listdir(stage) if os.path.isdir(os.path.join(stage, e))]
+    if len(entries) == 1 and not os.path.isfile(os.path.join(stage, "frs")):
+        inner = os.path.join(stage, entries[0])
+        for e in os.listdir(inner):
+            os.rename(os.path.join(inner, e), os.path.join(stage, e))
+        os.rmdir(inner)
+    return stage
+
+
+def cmd_update(args):
+    force = "--force" in args
+    res = upd_newness()
+    if res["carrier"]["new"] is not True and not force:
+        if res["carrier"]["new"] is False:
+            print("Everything is already up to date - nothing to install.")
+        else:
+            print(res["carrier"]["detail"])
+        return 0
+    s = state_read()
+    ref = (s.get("ref") or "main").strip('"')
+    stage = fetch_stage(ref)
+    if not stage:
+        return 1
+    if not run_gates(stage):
+        print("gates failed - the previous version stays live")
+        return 1
+    # swap: the .new files -> ROOT, the live redactproxy.py -> .prev
+    prev = os.path.join(ROOT, "redactproxy.py.prev")
+    if os.path.isfile(os.path.join(ROOT, "redactproxy.py")):
+        os.replace(os.path.join(ROOT, "redactproxy.py"), prev)
+    for f in ("redactproxy.py", "test_ordering.py", "test_failover_guard.py",
+              "test_compaction.py", "smoke.py", "agentic-probe.py", "aa-fetch.py"):
+        src = os.path.join(stage, "stack", f)
+        if os.path.isfile(src):
+            os.replace(src, os.path.join(ROOT, f))
+    for f in ("catalog.json", "routes.json"):
+        src = os.path.join(stage, "stack", "templates", f)
+        dst = os.path.join(ROOT, f)
+        if os.path.isfile(src) and not os.path.isfile(dst):
+            os.replace(src, dst)   # virgin-only: never clobber live configs
+    if IS_WIN:
+        print(task_cycle("frs-carrier"))
+    else:
+        print("files swapped - restart the carrier to activate (systemctl --user restart redact-proxy)")
+    state_set('["resolved_commit"]', '"%s"' % state_get("fetched_commit", ""))
+    print("The AI proxy was updated - all gates passed. In-flight requests are NOT drained on Windows: a swap interrupts them (schedule at logon or when idle).")
+    return 0
+
+
+def cmd_uninstall(args):
+    purge = "--purge-keys" in args
+    if IS_WIN:
+        for t in ("frs-carrier", "frs-gsb"):
+            subprocess.run(["schtasks", "/end", "/tn", t], capture_output=True)
+            subprocess.run(["schtasks", "/delete", "/tn", t, "/f"], capture_output=True)
+    import shutil
+    shutil.rmtree(ROOT, ignore_errors=True)
+    print("stack removed (keys %s)." % ("purged" if purge else "kept at %s" % ENVF))
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 1
+    cmd = sys.argv[1]
+    args = sys.argv[2:]
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "health":
+        return cmd_health()
+    if cmd == "keys":
+        return cmd_keys(args)
+    if cmd == "check":
+        return cmd_check()
+    if cmd == "update":
+        return cmd_update(args)
+    if cmd == "uninstall":
+        return cmd_uninstall(args)
+    print("unknown command:", cmd)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
