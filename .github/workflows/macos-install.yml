@@ -1,0 +1,35 @@
+name: macos-install
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'deploy/frs-mac.sh'
+      - '.github/workflows/macos-install.yml'
+
+jobs:
+  install-verify:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax gates (bash 3.2 = /bin/bash on macOS)
+        run: |
+          /bin/bash -n deploy/frs-mac.sh
+          echo "bash: $(/bin/bash --version | head -1)"
+
+      - name: Install (carrier + gsb)
+        run: bash deploy/frs-mac.sh
+
+      - name: Verify launchd services
+        run: |
+          UID_N="$(id -u)"
+          launchctl print "gui/$UID_N/frs.carrier" | grep -q "frs.carrier" && echo "carrier label ok"
+          launchctl print "gui/$UID_N/frs.gsb" | grep -q "frs.gsb" && echo "gsb label ok"
+          curl -s --max-time 10 http://127.0.0.1:8130/v1/models | python3 -c "import sys,json; d=json.load(sys.stdin); print('carrier models:', len(d.get('data', [])))"
+
+      - name: frsman check (OS-neutral part; status/uninstall land in Phase 2)
+        run: |
+          PY="$HOME/.redact-proxy/venv/bin/python"
+          "$PY" "$HOME/.redact-proxy/frsman.py" check --json
