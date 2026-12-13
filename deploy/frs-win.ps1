@@ -145,13 +145,13 @@ if (-not (Test-Path $EnvF)) {
   Set-Content -NoNewline -Encoding ASCII -Path $EnvF -Value ''
   Ok "canonical env created: $EnvF"
 } else { Ok "canonical env kept: $EnvF" }
-$stPath = Join-Path $Conf 'state.json'
+$stPath = Join-Path $ConfD 'state.json'
 $st = $null
 if (Test-Path $stPath) { try { $st = Get-Content $stPath -Raw | ConvertFrom-Json } catch { $st = $null } }
 if ($null -eq $st) { $st = New-Object PSObject }
 $st | Add-Member -MemberType NoteProperty -Name resolved_commit -Value $stamp -Force
 $st | ConvertTo-Json -Depth 5 | Set-Content $stPath -Encoding ascii
-Ok ("state stamped (resolved_commit " + $stamp.Substring(0, [Math]::Min(7, $stamp.Length)) + ")")
+if (Test-Path $stPath) { Ok ("state stamped (resolved_commit " + $stamp.Substring(0, [Math]::Min(7, $stamp.Length)) + ")") } else { Warn "state stamp write failed" }
 icacls $EnvF /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
 # key scan: API-ish keys from a legacy hermes dotenv when present (once)
 $hermesEnv = Join-Path $env:USERPROFILE '.hermes\.env'
