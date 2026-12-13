@@ -985,12 +985,24 @@ class Handler(BaseHTTPRequestHandler):
         deadline = time.monotonic() + CHAIN_DEADLINE
         last_status, last_err = None, None
         req_has_tools = bool(isinstance(obj, dict) and obj.get("tools"))
-        for attempt, (mid, route, um) in enumerate(chain, 1):
+        # lane-transient 400s (measured 2026-12-13: kilo flapped 400 on sizes
+        # it served minutes later) must not kill the workflow: each lane gets
+        # ONE same-lane retry, then the normal chain continues. 413/422 stay
+        # hard (payload facts). Genuine payload-400s now cost one retry + a
+        # hop per lane before the 502 — bounded and predictable.
+        retried_400 = set()
+        queue = list(chain)   # mutable: 400-retry re-queues the same lane once
+        idx = 0
+        attempt = 0
+        while idx < len(queue):
+            mid, route, um = queue[idx]
+            idx += 1
+            attempt += 1
             if attempt > 1 and (not _lane_up(route) or time.monotonic() > deadline):
                 audit(f"{route}{rest}", {"skipped": "dead_lane_or_deadline"},
                       0, 0, b"", attempt)
                 continue  # skip known-dead lane / deadline hit while alternatives exist
-            skip = _chain_skip(mid, attempt, req_has_tools, len(chain))
+            skip = _chain_skip(mid, attempt, req_has_tools, len(queue))
             if skip:
                 audit(f"{route}{rest}", {"skipped": skip}, 0, 0, b"", attempt)
                 continue
@@ -1018,7 +1030,13 @@ class Handler(BaseHTTPRequestHandler):
                     break
             except urllib.error.HTTPError as e:
                 audit(route + rest, hits, len(b2), e.code, b2, attempt)
-                if e.code not in FAILOVER_STATUSES:
+                if e.code == 400 and isinstance(mid, str) and route not in retried_400:
+                    retried_400.add(route)
+                    queue.insert(idx, (mid, route, um))   # same lane once more
+                    time.sleep(0.5)
+                    last_status, last_err = e.code, str(e)
+                    continue
+                if e.code not in FAILOVER_STATUSES and e.code != 400:
                     self._relay(e.code, e.read(), dict(e.headers))
                     return
                 last_status, last_err = e.code, str(e)
