@@ -203,7 +203,8 @@
     "vercel": "AI_GATEWAY_API_KEY",
     "inception": "INCEPTION_API_KEY",
     "gemini-web": "GSB_API_KEY",
-    "cohere": "*COHERE*API_KEY"
+    "cohere": "*COHERE*API_KEY",
+    "nim": "NIM_API_KEY"
   },
   "discover_routes": [
     "freeinf",
@@ -215,7 +216,8 @@
     "cerebras",
     "inception",
     "gemini-web",
-    "ovh"
+    "ovh",
+    "nim"
   ],
   "supplementary": {
     "_doc": "Utility class (ASR/TTS/embeddings/safety-guard): sorted last in /v1/models, after every chat model. ids = exact match, patterns = substring match.",
@@ -284,6 +286,21 @@
         "diffusion",
         "vl-",
         "VL-"
+      ]
+    },
+    "nim": {
+      "exclude": [
+        "embed",
+        "safety",
+        "guard",
+        "nemoguard",
+        "rerank",
+        "translate",
+        "clip",
+        "detector",
+        "calibration",
+        "pii",
+        "video-detector"
       ]
     }
   }

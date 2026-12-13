@@ -14,5 +14,6 @@
  "/inception": "https://api.inceptionlabs.ai",
  "/ollama": "https://ollama.com",
  "/gemini-web": "http://127.0.0.1:20133",
- "/ovh": "https://oai.endpoints.kepler.ai.cloud.ovh.net"
+ "/ovh": "https://oai.endpoints.kepler.ai.cloud.ovh.net",
+ "/nim": "https://integrate.api.nvidia.com"
 }

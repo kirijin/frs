@@ -1287,6 +1287,10 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
   local body="" subjects=""
   local pc po pg
   pc="$(upd_policy carrier)"; po="$(upd_policy opencode)"; pg="$(upd_policy gsb)"
+  local pch="off" poh="off" pgh="off"
+  [ "$pc" = auto ] && pch="on"
+  [ "$po" = auto ] && poh="on"
+  [ "$pg" = auto ] && pgh="on"
   if [ "$UPD_CARRIER_NEW" = 1 ]; then
     if [ "$pc" = auto ]; then
       body+="• AI proxy: $UPD_CARRIER_DETAIL — click Update to install.\n"
@@ -1317,16 +1321,12 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
     echo "  AI proxy        : $UPD_CARRIER_DETAIL"
     echo "  OpenCode bridge : $UPD_OC_DETAIL"
     echo "  Gemini bridge   : $UPD_GSB_DETAIL"
-    local pch="off" poh="off" pgh="off"
-    [ "$pc" = auto ] && pch="on"
-    [ "$po" = auto ] && poh="on"
-    [ "$pg" = auto ] && pgh="on"
     echo "Auto-update: AI proxy $pch, OpenCode bridge $poh, Gemini bridge $pgh (config: ~/.config/frs/update-policy.json)."
     return 0
   fi
   if [ "$notify" = 0 ]; then
     printf '%b' "$body"
-    echo "policy: carrier=$pc opencode=$po gsb=$pg"
+    echo "Auto-update: AI proxy $pch, OpenCode bridge $poh, Gemini bridge $pgh (config: ~/.config/frs/update-policy.json)."
     return 0
   fi
   # action button: notify-send blocks until clicked/expired; Update runs the
@@ -1336,8 +1336,8 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
     --action "update=Update" --action "later=Later" --expire-time=900000 2>/dev/null)"
   if [ "$choice" = "update" ] && [ -n "$subjects" ]; then
     systemd-run --user --unit=frs-update "$0" update >/dev/null 2>&1 \
-      && echo "frs update launched (unit frs-update)" \
-      || { "$0" update >/dev/null 2>&1 & echo "frs update launched (background)"; }
+      && echo "The update is running now — a notification will tell you when it is done." \
+      || { "$0" update >/dev/null 2>&1 & echo "The update is running in the background — a notification will tell you when it is done."; }
   elif [ "$choice" = "update" ]; then
     notify_desktop "frs: update available, but auto-update is off" "The new version is there, but nothing updates automatically. Turn auto-update on in ~/.config/frs/update-policy.json, then run frs update."
   elif [ -z "$choice" ] && ! have notify-send; then
