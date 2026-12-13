@@ -35,6 +35,14 @@ jobs:
           "$PY" "$HOME/.redact-proxy/frsman.py" status
           "$PY" "$HOME/.redact-proxy/frsman.py" check --json
 
+      - name: Notifier timer (frs.version-check every 6h)
+        run: |
+          UID_N="$(id -u)"
+          launchctl print "gui/$UID_N/frs.version-check" | grep -q "frs.version-check" && echo "notifier label ok"
+          PY="$HOME/.redact-proxy/venv/bin/python"
+          "$PY" "$HOME/.redact-proxy/frsman.py" check-notify
+          echo "check-notify exit: $? (marker fallback is valid on headless runners)"
+
       - name: Uninstall (launchd bootout + plists removed)
         run: |
           PY="$HOME/.redact-proxy/venv/bin/python"

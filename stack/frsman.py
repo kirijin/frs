@@ -7,6 +7,7 @@ Commands:
   keys list                 canonical env key NAMES (values never printed)
   keys import [FILE]        import API-ish keys (default: scan the legacy env)
   check                     updateability: origin commit vs the installed stamp
+  check-notify              check + notification (the macOS timer entry point)
   update [--force]          fetch origin, stage, run the gates, swap, reload
   uninstall [--purge-keys]  remove tasks + stack (keys kept unless purged)
 
@@ -288,6 +289,39 @@ def cmd_keys(args):
     return 1
 
 
+def cmd_check_notify():
+    """The notifier surface (the launchd timer entry point on macOS).
+    Same contract as the Windows frs-notify.ps1: check -> notification
+    center via osascript; no surface (headless) -> the update-available
+    marker. Fires every 6h via StartInterval - no throttle state."""
+    res = upd_newness()
+    new = [c for c in ("carrier", "opencode", "gsb") if res[c]["new"] is True]
+    if not new:
+        print("nothing new - no notification")
+        return 0
+    names = {"carrier": "the AI proxy", "opencode": "the OpenCode bridge",
+             "gsb": "the Gemini bridge"}
+    lines = ["* %s: %s" % (names[c], res[c]["detail"]) for c in new]
+    marker = os.path.join(CONF, "update-available.json")
+    one = "; ".join(l[2:] for l in lines).replace('"', "'")
+    body = ("\n".join(lines) + "\n\nTo install: run frsman update in the stack folder.")
+    try:
+        r = subprocess.run(["osascript", "-e",
+                            'display notification "%s" with title "Free-Redacted Stack"' % one],
+                           capture_output=True, text=True, timeout=20)
+        if r.returncode == 0:
+            print("notified via notification center: " + ", ".join(new))
+            return 0
+        print("osascript rc %s: %s" % (r.returncode, r.stderr.strip()[:80]))
+    except Exception as e:
+        print("osascript failed:", str(e)[:80])
+    os.makedirs(CONF, exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write("new: " + ", ".join(new) + "\n")
+    print("no notification surface - marker written: " + marker)
+    return 0
+
+
 def cmd_check(as_json=False):
     res = upd_newness()
     if as_json:
@@ -436,6 +470,8 @@ def main():
         return cmd_keys(args)
     if cmd == "check":
         return cmd_check("--json" in args)
+    if cmd == "check-notify":
+        return cmd_check_notify()
     if cmd == "update":
         return cmd_update(args)
     if cmd == "uninstall":

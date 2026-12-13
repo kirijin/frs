@@ -287,8 +287,35 @@ else
   warn "gsb /health not ok yet - run: $GSBBIN --login (interactive, one time)"
 fi
 
-# ---- 10. smoke
-step "10. smoke"
+# ---- 10. updateability notifier (launchd timer, every 6h)
+step "10. updateability notifier"
+NOTIFY_PLIST="$PLIST_D/frs.version-check.plist"
+cat > "$NOTIFY_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>frs.version-check</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$VPY</string>
+    <string>$ROOT/frsman.py</string>
+    <string>check-notify</string>
+  </array>
+  <key>StartInterval</key><integer>21600</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$ROOT/logs/notify.log</string>
+  <key>StandardErrorPath</key><string>$ROOT/logs/notify.err.log</string>
+</dict>
+</plist>
+PLIST
+plutil -lint "$NOTIFY_PLIST" >/dev/null || die "notifier plist invalid (plutil lint)"
+launchctl bootout "gui/$UID_N/frs.version-check" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$UID_N" "$NOTIFY_PLIST" || die "launchctl bootstrap failed (frs.version-check)"
+ok "updateability notifier scheduled (frs.version-check, every 6h)"
+
+# ---- 11. smoke
+step "11. smoke"
 ( cd "$ROOT" && REDACT_DOTENV="$ENVF" SSL_CERT_FILE="$CERT" "$VPY" scripts/smoke.py 2>&1 | tail -6 )
 
 echo ""
