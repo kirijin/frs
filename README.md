@@ -6,6 +6,8 @@
 
 [README in Russian / Русская версия](README_RU.md)
 
+[README in Chinese / 中文版](README_ZH.md)
+
 For the GitHub share card, upload `assets/frs-social-preview.png` under repo Settings → General → Social preview.
 
 One-command installer/manager for a local free-model access stack:
