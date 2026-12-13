@@ -88,10 +88,11 @@ def load_json(p, default):
         return default
 
 
-def chat(url, key, model, text, max_tokens=128, timeout=180):
+def chat(url, key, model, text, max_tokens=512, timeout=180):
     body = json.dumps({"model": model,
                        "messages": [{"role": "user", "content": text}],
-                       "max_tokens": max_tokens, "stream": False}).encode()
+                       "max_tokens": max_tokens, "temperature": 0,
+                       "stream": False}).encode()
     req = urllib.request.Request(url, data=body, headers={
         "User-Agent": UA, "Content-Type": "application/json",
         **({"Authorization": "Bearer " + key} if key else {})})
@@ -105,44 +106,108 @@ def chat(url, key, model, text, max_tokens=128, timeout=180):
 
 
 def build_prompt(target_tokens):
-    """~4 chars/token natural filler + end-of-prompt marker recall test."""
+    """~4 chars/token quasi-unique filler + end-of-prompt marker recall test.
+    Suffix-injected words keep the text token-hostile (no repetition
+    compression) so the char->token estimate stays near 4:1."""
     marker = "mkr" + os.urandom(4).hex()
     filler_chars = max(0, target_tokens * 4 - 200)
     words = []
+    i = 0
     while sum(len(w) + 1 for w in words) < filler_chars:
-        words.append(WORDS[len(words) % len(WORDS)])
+        w = WORDS[i % len(WORDS)]
+        if i % 3 == 0:
+            w += str((i * 37) % 90 + 10)   # breaks tokenizer compression
+        words.append(w)
+        i += 1
     filler = " ".join(words)
     return (filler + "\n\nAbove is filler. Reply with exactly one word, "
             "nothing else: " + marker), marker
 
 
-def probe_size(url, key, model, tokens):
-    text, marker = build_prompt(tokens)
+def probe_size(url, key, model, text_marker=None):
+    if text_marker is None:
+        text, marker = build_prompt(256)
+    else:
+        text, marker = text_marker
     st, body = chat(url, key, model, text)
     if st == 200:
         try:
-            content = (json.loads(body).get("choices", [{}])[0]
-                       .get("message", {}).get("content") or "")
+            j = json.loads(body)
+            choice = j.get("choices", [{}])[0]
+            content = choice.get("message", {}).get("content") or ""
+            finish = choice.get("finish_reason")
         except Exception:
             return "inconclusive", f"unparseable 200: {body[:80]!r}"
         if marker in content:
             return "accept", "marker recalled"
-        return "reject", "200 without marker (truncated)"
+        if not content and finish == "length":
+            # thinking budget burned the completion before the marker —
+            # a budget artifact, NOT window evidence (skill rule)
+            return "inconclusive", "empty + finish=length (thinking budget)"
+        return "reject", "200 without marker (truncated or non-compliant)"
     if st == 429:
-        return "inconclusive", "429 rate limit (no evidence)"
+        time.sleep(30)
+        st, body = chat(url, key, model, text)   # one retry — a rate limit is
+        if st == 200:                            # not window evidence
+            try:
+                content = (json.loads(body).get("choices", [{}])[0]
+                           .get("message", {}).get("content") or "")
+            except Exception:
+                return "inconclusive", "unparseable 200 after retry"
+            return ("accept", "marker recalled") if marker in content \
+                else ("reject", "200 without marker after retry")
+        if st == 429 or st is None:
+            return "inconclusive", "429 twice (no evidence)"
+        return "reject", f"http {st} after retry"
     if st is None:
         return "inconclusive", f"network: {body[:80]!r}"
     return "reject", f"http {st}"
 
 
 def measure(url, key, model, lo, hi, verbose=True):
-    """Geometric ascent + 2 bisections; returns (floor_tokens|None, steps)."""
-    steps = 0
+    """CONTROL first (compliance check at 256 tokens), then geometric ascent
+    + 2 bisections. Two modes:
+      marker  (control passed) — accept = marker recalled; a 200 without the
+               marker is treated as truncation -> reject
+      error   (control failed — model cannot echo markers reliably) — accept =
+               any 200, reject = 4xx; silent truncation is UNDETECTABLE in
+               this mode and is reported as a lower bound only
+    Returns (floor_tokens|None, steps, mode)."""
+    verdict, why = probe_size(url, key, model)
+    if verbose:
+        print(f"    control(256)   -> {verdict:12s} {why[:60]}")
+    steps = 1
+    if verdict != "accept":
+        mode = "error"
+        if verbose:
+            print("    mode=error: marker compliance failed — 200=accept, "
+                  "4xx=reject; silent truncation undetectable (floor only)")
+    else:
+        mode = "marker"
+
+    def sized_probe(size):
+        text, marker = build_prompt(size)
+        if mode == "error":
+            st, body = chat(url, key, model, text)
+            if st == 200:
+                return "accept", "200 (error-mode)"
+            if st == 429:
+                time.sleep(3)
+                st, body = chat(url, key, model, text)
+                if st == 200:
+                    return "accept", "200 (error-mode, after retry)"
+                if st == 429 or st is None:
+                    return "inconclusive", "429 twice (no evidence)"
+            if st is None:
+                return "inconclusive", f"network: {body[:80]!r}"
+            return "reject", f"http {st}"
+        return probe_size(url, key, model, (text, marker))
+
     size = lo
     last_accept = None
     first_reject = None
     while size <= hi:
-        verdict, why = probe_size(url, key, model, size)
+        verdict, why = sized_probe(size)
         steps += 1
         if verbose:
             print(f"    S={size:>8} -> {verdict:12s} {why[:60]}")
@@ -154,16 +219,18 @@ def measure(url, key, model, lo, hi, verbose=True):
             break
         else:
             print("    inconclusive — stopping (no window evidence)")
-            return last_accept, steps
-        time.sleep(1.0)
-    # 2 bisection refinements between last_accept and first_reject
+            return last_accept, steps, mode
+        # token-bucket providers (cerebras-class) throttle by tokens/min:
+        # pause in proportion to the payload just burned, or every ascent
+        # step 429s into an inconclusive stop
+        time.sleep(1.0 + size / 8192 * 8.0)
     for _ in range(2):
         if last_accept is None or first_reject is None:
             break
         mid = (last_accept + first_reject) // 2 // 1024 * 1024
         if mid <= last_accept or mid >= first_reject:
             break
-        verdict, why = probe_size(url, key, model, mid)
+        verdict, why = sized_probe(mid)
         steps += 1
         if verbose:
             print(f"    S={mid:>8} -> {verdict:12s} {why[:60]}")
@@ -172,7 +239,7 @@ def measure(url, key, model, lo, hi, verbose=True):
         else:
             first_reject = mid
         time.sleep(1.0)
-    return last_accept, steps
+    return last_accept, steps, mode
 
 
 def main():
@@ -210,7 +277,8 @@ def main():
         rows = json.loads(r.read())["data"]
 
     if args.model:
-        targets = [row for row in rows if row["id"] == args.model]
+        targets = [row for row in rows if row["id"] == args.model
+                   or row["id"].startswith(args.model + " ")]
         if not targets:
             sys.exit(f"model not on carrier roster: {args.model}")
     elif args.all_unknown:
@@ -236,11 +304,11 @@ def main():
         url = base + "/v1/chat/completions"
         print(f"  {label}  (served {row.get('context_length')}, "
               f"source {row.get('ctx_source')})")
-        floor, steps = measure(url, key, um, args.min, args.max)
-        results.append((label, mid, route, floor, steps))
+        floor, steps, mode = measure(url, key, um, args.min, args.max)
+        results.append((label, mid, route, floor, steps, mode))
         if floor:
-            print(f"    MEASURED FLOOR: {floor} tokens (~{_fmt(floor)}) "
-                  f"in {steps} probes")
+            print(f"    MEASURED FLOOR: {floor} tokens (~{_fmt(floor)}, "
+                  f"mode={mode}) in {steps} probes")
         else:
             print(f"    NO ACCEPT even at --min={args.min} — window below floor "
                   "or lane dead; treat as unprobed")
@@ -251,7 +319,7 @@ def main():
         disc = load_json(DISCOVERED, {})
         disc_changed = False
         now = time.time()
-        for label, mid, route, floor, _ in results:
+        for label, mid, route, floor, _steps, _mode in results:
             if not floor:
                 continue
             if mid in catalog_models:
@@ -278,9 +346,9 @@ def main():
             os.replace(tmp, DISCOVERED)
             print(f"  discovered.json updated (next save or restart serves it)")
     print("\nsummary:")
-    for label, _mid, _route, floor, steps in results:
+    for label, _mid, _route, floor, steps, mode in results:
         print(f"  {label[:58]:60s} floor={'?none' if not floor else floor:>8} "
-              f"({steps} probes)")
+              f"({steps} probes, mode={mode})")
 
 
 def _fmt(n):

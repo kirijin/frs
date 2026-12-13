@@ -87,6 +87,16 @@ IP-адреса и git-идентичность заменяются заглу�
     frs adopt                 register an existing manual deployment
     frs reinstall             uninstall (state kept) + install
     frs uninstall [--purge-keys]
+    frs check                 updateability: carrier / opencode bridge / gsb
+                              vs upstream, decided by commits (never tags or
+                              time); a 6h timer notifies on drift
+    frs update                apply updates to components whose policy is
+                              "auto" (default: carrier only) — gated install
+                              with compile + regression gates and rollback;
+                              bridges default to notify-only because both
+                              carry local deltas (gate filters, pinned
+                              release). Flip per component in
+                              ~/.config/frs/update-policy.json
 
 ## Оценки
 

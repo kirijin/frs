@@ -429,6 +429,7 @@ QUICK START
   frs keys list               # what is missing
   frs cookie                  # gemini-web session: guide + 4 paths (login/import/capture/renew)
   frs health                  # per-lane verification
+  frs check                   # updateability: carrier/bridge/gsb vs upstream (commits)
   Point your agent at http://127.0.0.1:8130/v1 (provider free-redact).
 EOF
 }
@@ -1172,11 +1173,17 @@ upd_policy() { # upd_policy carrier -> auto|notify (default file written once)
 
 upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
   UPD_CARRIER_NEW=0; UPD_OC_NEW=0; UPD_GSB_NEW=0; UPD_GSB_TAG=""; UPD_CARRIER_DETAIL=""; UPD_OC_DETAIL=""; UPD_GSB_DETAIL=""
-  local ref repo stamp upstream behind=""
+  local ref repo stamp upstream behind="" upstream_kind=""
   ref="$(state_get '["ref"]' 'main' | tr -d '"')"
   repo="${FRS_REPO:-$REPO_DEFAULT}"
   stamp="$(state_get '["resolved_commit"]' '' | tr -d '"')"
   upstream="$( { timeout 25 git ls-remote "https://github.com/${repo}.git" "refs/heads/${ref}" 2>/dev/null || true; } | awk 'NR==1{print $1}')"
+  upstream_kind="head"
+  if [ -z "$upstream" ]; then
+    # installs resolved from a TAG: the head probe is empty by design
+    upstream="$( { timeout 25 git ls-remote "https://github.com/${repo}.git" "refs/tags/${ref}^{}" 2>/dev/null || true; } | awk 'NR==1{print $1}')"
+    upstream_kind="tag"
+  fi
   if [ -n "$upstream" ]; then
     if [ -d "$HOME/src/frs/.git" ] && [ -f "$CARRIER_DIR/redactproxy.py" ]; then
       # precise path: the dev clone is the live code's provenance —
@@ -1186,7 +1193,11 @@ upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
       lh="$(sha256sum "$CARRIER_DIR/redactproxy.py" 2>/dev/null | awk '{print $1}')"
       rh="$(git -C "$HOME/src/frs" show "HEAD:stack/redactproxy.py" 2>/dev/null | sha256sum | awk '{print $1}')"
       if [ -n "$rh" ] && [ "$lh" = "$rh" ]; then
-        behind="$(git -C "$HOME/src/frs" rev-list --count "HEAD..origin/${ref}" 2>/dev/null || echo 0)"
+        if [ "$upstream_kind" = "head" ]; then
+          behind="$(git -C "$HOME/src/frs" rev-list --count "HEAD..origin/${ref}" 2>/dev/null || echo 0)"
+        else
+          behind=0   # tag-resolved installs: the ancestry check needs a head
+        fi
         if [ "${behind:-0}" -gt 0 ]; then
           UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="origin/${ref} is ${behind} commit(s) ahead of the live source"
         else
@@ -1296,14 +1307,14 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
     return 0
   fi
   if [ "$notify" = 0 ]; then
-    printf "$body"
+    printf '%b' "$body"
     echo "policy: carrier=$pc opencode=$po gsb=$pg"
     return 0
   fi
   # action button: notify-send blocks until clicked/expired; Update runs the
   # gated updater as a user unit so it survives this process and journals
   local choice
-  choice="$(notify_desktop "frs: updates available" "$(printf "$body")Click Update to apply the [auto] subjects." \
+  choice="$(notify_desktop "frs: updates available" "$(printf '%b' "$body")Click Update to apply the [auto] subjects." \
     --action "update=Update" --action "later=Later" --expire-time=900000 2>/dev/null)"
   if [ "$choice" = "update" ] && [ -n "$subjects" ]; then
     systemd-run --user --unit=frs-update "$0" update >/dev/null 2>&1 \
@@ -1311,6 +1322,15 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
       || { "$0" update >/dev/null 2>&1 & echo "frs update launched (background)"; }
   elif [ "$choice" = "update" ]; then
     notify_desktop "frs: nothing to apply" "upstream moved, but no component is subject to auto-update (policy). Edit $FRS_HOME/update-policy.json"
+  elif [ -z "$choice" ] && ! have notify-send; then
+    # no notification daemon reachable (headless/SSH): leave a queryable
+    # marker so drift is never silent — frs check reports it
+    python3 - "$FRS_HOME/update-available.json" "$body" <<'PYEOF'
+import json, sys, time
+path, body = sys.argv[1], sys.argv[2]
+json.dump({"ts": time.time(), "body": body}, open(path, "w"), indent=1)
+print("no notification daemon — marker written: " + path)
+PYEOF
   fi
 }
 
@@ -1319,10 +1339,18 @@ cmd_update() { # apply updates to policy subjects; notify-only components just r
   fetch_stack || die "stack fetch failed — cannot update"
   env_init
   # self-update the manager from the fetched tree first (running bash keeps
-  # executing in memory, so this is safe mid-run)
-  if [ -f "$CACHE/src/frs" ] && ! cmp -s "$CACHE/src/frs" "$0"; then
-    cp "$CACHE/src/frs" "$0" 2>/dev/null && ok "manager self-updated from the fetched tree"
-  fi
+  # executing in memory, so this is safe mid-run). Only the INSTALLED copy
+  # is overwritten — never a dev checkout ($0 == repo working file), whose
+  # uncommitted edits a tree copy would clobber.
+  case "$0" in
+    */.local/bin/frs)
+      if [ -f "$CACHE/src/frs" ] && ! cmp -s "$CACHE/src/frs" "$0"; then
+        cp "$CACHE/src/frs" "$0" 2>/dev/null && ok "manager self-updated from the fetched tree"
+      fi ;;
+    *)
+      [ -f "$CACHE/src/frs" ] && ! cmp -s "$CACHE/src/frs" "$0" \
+        && warn "manager at $0 is a dev checkout — self-update skipped (tree copy differs)" ;;
+  esac
   local updated="" failed=""
   case " $(upd_policy carrier) $UPD_CARRIER_NEW " in
     *" auto 1 "*)
