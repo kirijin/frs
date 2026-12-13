@@ -296,6 +296,15 @@ def resolve_key_env(env_name, dotenv):
 # ctx-probe.py measurement; /v1/models rows carry ctx_source to tell them
 # apart. Override only with evidence.
 DEFAULT_CTX = int(os.environ.get("REDACT_DEFAULT_CTX", "32768"))
+# Headroom compaction (the RTK class, custom-built): large tool outputs in
+# the request HISTORY collapse to head+tail with an elision marker. The
+# LAST tool message is exempt (the model reads the newest output in full).
+# Deterministic (same content -> same stub) so upstream prompt caching
+# stays valid; recall = the agent re-running the command, which also
+# sidesteps the reacquisition trap from our agent-token-reducers study.
+COMPACT_THRESHOLD = int(os.environ.get("REDACT_COMPACT_THRESHOLD", "16384"))
+COMPACT_HEAD = int(os.environ.get("REDACT_COMPACT_HEAD", "4096"))
+COMPACT_TAIL = int(os.environ.get("REDACT_COMPACT_TAIL", "2048"))
 
 
 def is_supplementary(mid):
@@ -772,6 +781,40 @@ def union_models_response():
     return json.dumps({"object": "list", "data": data}).encode()
 
 
+def compact_tool_history(obj):
+    """Deterministic head+tail compaction of large tool outputs in the
+    request HISTORY (the RTK class, custom-tailored). The LAST tool message
+    is exempt — the model reads the newest output in full. Pure function of
+    the content, so the same history compacts identically every turn and
+    upstream prompt caching stays valid. Recall is the agent re-running the
+    command (the agentic loop), which sidesteps the reacquisition trap.
+    Returns (messages_compacted, bytes_saved)."""
+    if COMPACT_THRESHOLD <= 0:
+        return 0, 0
+    msgs = obj.get("messages") if isinstance(obj, dict) else None
+    if not isinstance(msgs, list):
+        return 0, 0
+    last_tool = max((i for i, m in enumerate(msgs)
+                     if isinstance(m, dict) and m.get("role") == "tool"), default=-1)
+    n_comp, saved = 0, 0
+    for i, m in enumerate(msgs):
+        if i == last_tool or not isinstance(m, dict) or m.get("role") != "tool":
+            continue
+        c = m.get("content")
+        if not isinstance(c, str) or len(c) <= COMPACT_THRESHOLD:
+            continue
+        skip = len(c) - COMPACT_HEAD - COMPACT_TAIL
+        if skip <= 0:
+            continue
+        m["content"] = (c[:COMPACT_HEAD]
+                        + f"\n[... {skip} characters elided by deterministic compaction; "
+                          f"re-run the command if you need the full output ...]\n"
+                        + c[-COMPACT_TAIL:])
+        n_comp += 1
+        saved += skip
+    return n_comp, saved
+
+
 def build_failover_chain(obj, hits):
     """Failover chain under the ctx guard. Returns (chain, primary_mid).
 
@@ -961,6 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, UnicodeDecodeError):
                 obj = None
         if obj is not None:
+            n_comp, saved = compact_tool_history(obj)
+            if n_comp:
+                hits["compacted_tool_outputs"] = hits.get("compacted_tool_outputs", 0) + n_comp
+                hits["compacted_bytes_saved"] = hits.get("compacted_bytes_saved", 0) + saved
             obj = redact_json(obj, hits)   # redact once, in place
             if isinstance(obj.get("model"), str) and " [" in obj["model"]:
                 # display tag "[route]" served in /v1/models — strip for lookup
