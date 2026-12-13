@@ -29,6 +29,14 @@ discovered, honestly labeled (how much context each model takes, how
 well it handles tools), with automatic failover when one provider
 dies or rate-limits you.
 
+Failover is context-aware: a fallback never offers your session a
+smaller window than the model you started with. A provider that
+returns a transient error gets one retry, then the request lands on
+a healthy lane. Large tool outputs in your history collapse to a
+short stub (the newest output stays full) — on a measured session
+that cut a 115 KB request to 6.7 KB. And restarting the stack never
+truncates an answer that is still being written.
+
 Before anything leaves your machine, the built-in proxy scrubs it.
 Your username, home directory paths, hostname, kernel, IP addresses
 and git identity are replaced with placeholders, deterministically,
@@ -71,8 +79,14 @@ instead of a crash).
          └── /<api-lane> ─▶ direct free APIs (keys in ~/.config/frs/.env)
 
 Point any OpenAI-compatible client at `http://127.0.0.1:8130/v1`.
-Model ids render as `glm-5.3-flash [freeinf] 1M AG-75`: lane tag,
-reported context in short form, optional score suffixes.
+The fleet: about 110 models across 17 lanes (OpenRouter, Kilo, NVIDIA
+NIM, OVHcloud — keyless, no account — Cerebras, Groq, the Gemini API,
+FreeInference and more). Model ids render as
+`glm-5.3-flash [freeinf] 1M AG-75`: lane tag, reported context in
+short form, optional score suffixes. Every context number carries its
+provenance — measured by probing, captured from the provider, pinned
+by hand, or a conservative floor — so you always know which numbers
+are claims and which are measurements.
 
 ## Commands
 
@@ -104,6 +118,9 @@ reported context in short form, optional score suffixes.
                               carry local deltas (gate filters, pinned
                               release). Flip per component in
                               ~/.config/frs/update-policy.json
+    frs update --force       re-stage the carrier from origin regardless
+                              of newness (repair path); other components
+                              still follow their policy
 
 ## Scores
 
