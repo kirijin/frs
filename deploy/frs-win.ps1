@@ -150,6 +150,8 @@ $st = $null
 if (Test-Path $stPath) { try { $st = Get-Content $stPath -Raw | ConvertFrom-Json } catch { $st = $null } }
 if ($null -eq $st) { $st = New-Object PSObject }
 $st | Add-Member -MemberType NoteProperty -Name resolved_commit -Value $stamp -Force
+$st | Add-Member -MemberType NoteProperty -Name repo -Value $Repo -Force
+$st | Add-Member -MemberType NoteProperty -Name ref -Value $Ref -Force
 $st | ConvertTo-Json -Depth 5 | Set-Content $stPath -Encoding ascii
 if (Test-Path $stPath) { Ok ("state stamped (resolved_commit " + $stamp.Substring(0, [Math]::Min(7, $stamp.Length)) + ")") } else { Warn "state stamp write failed" }
 icacls $EnvF /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
