@@ -7,7 +7,9 @@
 #   powershell -ExecutionPolicy Bypass -File frs-win.ps1
 #   env: FRS_REF = branch or tag (default main); FRS_REPO = owner/repo
 param([switch]$DryRun, [switch]$Force)
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
+# native stderr (pip/locale warnings) must not terminate - the
+# discipline lives in the explicit $LASTEXITCODE gates + Fail below
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo   = if ($env:FRS_REPO) { $env:FRS_REPO } else { 'kirijin/frs' }
@@ -70,8 +72,10 @@ Ok ("python " + $pyVer + " at " + $py)
 # ---- 3. TLS trust (measured requirement)
 Step "3. certifi + SSL_CERT_FILE"
 $pyArr = @(); if ($pyArgs) { $pyArr = $pyArgs.Split(' ') }
-& $py @pyArr -m pip install --user --quiet certifi 2>$null
-$cert = & $py @pyArr -c "import certifi;print(certifi.where())" 2>$null
+& $py @pyArr -m pip install --user --quiet certifi 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail ("certifi install failed (pip rc " + $LASTEXITCODE + ")") }
+$cert = (& $py @pyArr -c "import certifi;print(certifi.where())" 2>&1 | Out-String).Trim()
+$cert = $cert.Split("`n")[-1].Trim()
 if ($cert -and (Test-Path $cert.Trim())) {
   $cert = $cert.Trim()
   setx SSL_CERT_FILE $cert | Out-Null
