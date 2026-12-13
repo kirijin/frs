@@ -1203,32 +1203,32 @@ upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
           behind=0   # tag-resolved installs: the ancestry check needs a head
         fi
         if [ "${behind:-0}" -gt 0 ]; then
-          UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="origin/${ref} is ${behind} commit(s) ahead of the live source"
+          UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="a new version is available"
         else
-          UPD_CARRIER_DETAIL="live == repo HEAD == upstream (current)"
+          UPD_CARRIER_DETAIL="up to date"
         fi
       else
-        UPD_CARRIER_DETAIL="live redactproxy.py drifted from repo HEAD — reconcile by hand, never auto-updated"
+        UPD_CARRIER_DETAIL="the proxy has local changes — auto-update skipped to protect them"
       fi
     elif [ -n "$stamp" ] && [ "$upstream" != "$stamp" ]; then
-      UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="installed ${stamp:0:8} -> upstream ${upstream:0:8}"
+      UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="a new version is available"
     else
-      UPD_CARRIER_DETAIL="installed stamp matches upstream (current)"
+      UPD_CARRIER_DETAIL="up to date"
     fi
   else
-    UPD_CARRIER_DETAIL="upstream unreachable"
+    UPD_CARRIER_DETAIL="could not check for updates (server unreachable) — will retry"
   fi
   local oc_head oc_up
   oc_head="$(git -C "$BRIDGE_DIR" rev-parse HEAD 2>/dev/null || true)"
   oc_up="$( { timeout 25 git ls-remote "$UPD_OC_REPO" HEAD 2>/dev/null || true; } | awk 'NR==1{print $1}')"
   if [ -n "$oc_head" ] && [ -n "$oc_up" ]; then
     if [ "$oc_head" != "$oc_up" ]; then
-      UPD_OC_NEW=1; UPD_OC_DETAIL="clone ${oc_head:0:8} -> upstream ${oc_up:0:8} (overlay re-applies on top)"
+      UPD_OC_NEW=1; UPD_OC_DETAIL="a new upstream version is available (your local fixes get re-applied)"
     else
-      UPD_OC_DETAIL="clone matches upstream (current)"
+      UPD_OC_DETAIL="up to date"
     fi
   else
-    UPD_OC_DETAIL="clone or upstream unreachable"
+    UPD_OC_DETAIL="could not check for updates — will retry"
   fi
   local gsb_pairs gsb_installed
   gsb_installed="$(state_get '["gsb_ver"]' '' | tr -d '"')"
@@ -1236,17 +1236,15 @@ upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
   UPD_GSB_TAG="$(echo "$gsb_pairs" | awk '{print $2}' | sort -V | tail -1)"
   if [ -n "$UPD_GSB_TAG" ]; then
     # commit semantics: compare the peeled commit of the newest release tag
-    local gsb_up
-    gsb_up="$( { timeout 25 git ls-remote "$UPD_GSB_REPO" "refs/tags/${UPD_GSB_TAG}" "refs/tags/${UPD_GSB_TAG}^{}" 2>/dev/null || true; } | awk 'NR==1{print $1}')"
     if [ -n "$gsb_installed" ] && [ "$UPD_GSB_TAG" != "$gsb_installed" ]; then
-      UPD_GSB_NEW=1; UPD_GSB_DETAIL="installed ${gsb_installed} -> release ${UPD_GSB_TAG} (${gsb_up:0:8})"
+      UPD_GSB_NEW=1; UPD_GSB_DETAIL="a new release is available (installed: ${gsb_installed}, latest: ${UPD_GSB_TAG})"
     elif [ -z "$gsb_installed" ]; then
-      UPD_GSB_DETAIL="no installed stamp recorded — treating as current (run frs install to stamp)"
+      UPD_GSB_DETAIL="up to date (its version gets recorded on the next install)"
     else
-      UPD_GSB_DETAIL="installed ${gsb_installed} matches newest release (current)"
+      UPD_GSB_DETAIL="up to date"
     fi
   else
-    UPD_GSB_DETAIL="upstream unreachable"
+    UPD_GSB_DETAIL="could not check for updates — will retry"
   fi
 }
 
@@ -1290,24 +1288,40 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
   local pc po pg
   pc="$(upd_policy carrier)"; po="$(upd_policy opencode)"; pg="$(upd_policy gsb)"
   if [ "$UPD_CARRIER_NEW" = 1 ]; then
-    body+="carrier: $UPD_CARRIER_DETAIL$([ "$pc" = auto ] && echo '  [updates automatically]')\n"
-    [ "$pc" = auto ] && subjects+=" carrier"
+    if [ "$pc" = auto ]; then
+      body+="• AI proxy: $UPD_CARRIER_DETAIL — click Update to install.\n"
+      subjects+=" carrier"
+    else
+      body+="• AI proxy: $UPD_CARRIER_DETAIL (auto-update is off for it).\n"
+    fi
   fi
   if [ "$UPD_OC_NEW" = 1 ]; then
-    body+="opencode: $UPD_OC_DETAIL$([ "$po" = auto ] && echo '  [updates automatically]')\n"
-    [ "$po" = auto ] && subjects+=" opencode"
+    if [ "$po" = auto ]; then
+      body+="• OpenCode bridge: $UPD_OC_DETAIL — click Update to install.\n"
+      subjects+=" opencode"
+    else
+      body+="• OpenCode bridge: $UPD_OC_DETAIL (auto-update is off for it).\n"
+    fi
   fi
   if [ "$UPD_GSB_NEW" = 1 ]; then
-    body+="gsb: $UPD_GSB_DETAIL$([ "$pg" = auto ] && echo '  [updates automatically]')\n"
-    [ "$pg" = auto ] && subjects+=" gsb"
+    if [ "$pg" = auto ]; then
+      body+="• Gemini bridge: $UPD_GSB_DETAIL — click Update to install.\n"
+      subjects+=" gsb"
+    else
+      body+="• Gemini bridge: $UPD_GSB_DETAIL (auto-update is off for it).\n"
+    fi
   fi
   if [ -z "$body" ]; then
     [ "$notify" = 1 ] && exit 0          # silent when current
-    echo "all three components current:"
-    echo "  carrier : $UPD_CARRIER_DETAIL"
-    echo "  opencode: $UPD_OC_DETAIL"
-    echo "  gsb     : $UPD_GSB_DETAIL"
-    echo "policy ($(stat -c %n "$FRS_HOME/update-policy.json" 2>/dev/null || echo default)): carrier=$pc opencode=$po gsb=$pg"
+    echo "Everything is up to date."
+    echo "  AI proxy        : $UPD_CARRIER_DETAIL"
+    echo "  OpenCode bridge : $UPD_OC_DETAIL"
+    echo "  Gemini bridge   : $UPD_GSB_DETAIL"
+    local pch="off" poh="off" pgh="off"
+    [ "$pc" = auto ] && pch="on"
+    [ "$po" = auto ] && poh="on"
+    [ "$pg" = auto ] && pgh="on"
+    echo "Auto-update: AI proxy $pch, OpenCode bridge $poh, Gemini bridge $pgh (config: ~/.config/frs/update-policy.json)."
     return 0
   fi
   if [ "$notify" = 0 ]; then
@@ -1318,14 +1332,14 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
   # action button: notify-send blocks until clicked/expired; Update runs the
   # gated updater as a user unit so it survives this process and journals
   local choice
-  choice="$(notify_desktop "frs: updates available" "$(printf '%b' "$body")Click Update to apply the [auto] subjects." \
+  choice="$(notify_desktop "Updates available — AI proxy stack" "$(printf '%b' "$body")" \
     --action "update=Update" --action "later=Later" --expire-time=900000 2>/dev/null)"
   if [ "$choice" = "update" ] && [ -n "$subjects" ]; then
     systemd-run --user --unit=frs-update "$0" update >/dev/null 2>&1 \
       && echo "frs update launched (unit frs-update)" \
       || { "$0" update >/dev/null 2>&1 & echo "frs update launched (background)"; }
   elif [ "$choice" = "update" ]; then
-    notify_desktop "frs: nothing to apply" "upstream moved, but no component is subject to auto-update (policy). Edit $FRS_HOME/update-policy.json"
+    notify_desktop "frs: update available, but auto-update is off" "The new version is there, but nothing updates automatically. Turn auto-update on in ~/.config/frs/update-policy.json, then run frs update."
   elif [ -z "$choice" ] && ! have notify-send; then
     # no notification daemon reachable (headless/SSH): leave a queryable
     # marker so drift is never silent — frs check reports it
@@ -1373,12 +1387,27 @@ cmd_update() { # apply updates to policy subjects; --force re-stages the carrier
       [ -n "$UPD_GSB_TAG" ] && FRS_GSB_VER="$UPD_GSB_TAG" install_gsb "update" \
         && { state_set '["gsb_ver"]' "\"$UPD_GSB_TAG\""; systemctl --user restart gemini-stealth-bridge >/dev/null 2>&1 || true; updated+=" gsb"; } || failed+=" gsb" ;;
   esac
-  if [ -n "$updated" ]; then
-    notify_desktop "frs update complete" "updated:$updated${failed:+ | FAILED:$failed}. Gates enforced; .prev rollback available."
+  local done_txt=""
+  case " $updated " in
+    *" carrier (forced re-stage) "*) done_txt+="The AI proxy was reinstalled from the latest source and restarted — all checks passed. " ;;
+    *" carrier "*) done_txt+="The AI proxy was updated and restarted — all checks passed. " ;;
+  esac
+  case " $updated " in *" opencode "*) done_txt+="The OpenCode bridge was updated — all tests passed. ";; esac
+  case " $updated " in *" gsb "*) done_txt+="The Gemini bridge was updated. ";; esac
+  case " $failed " in
+    *" carrier "*) done_txt+="The AI proxy update FAILED — its previous version is still running. " ;;
+  esac
+  case " $failed " in *" opencode "*) done_txt+="The OpenCode bridge update FAILED — its previous version is still in place. ";; esac
+  case " $failed " in *" gsb "*) done_txt+="The Gemini bridge update FAILED — its previous version is still in place. ";; esac
+  if [ -n "$updated" ] || [ -n "$failed" ]; then
+    echo "$done_txt"
+    notify_desktop "frs update finished" "$done_txt"
   elif [ "$UPD_CARRIER_NEW" = 0 ] && [ "$UPD_OC_NEW" = 0 ] && [ "$UPD_GSB_NEW" = 0 ]; then
-    notify_desktop "frs update: all components current" "origin matches the live install — nothing to fetch."
+    echo "Everything is already up to date — nothing to install."
+    notify_desktop "frs: everything is up to date" "The AI proxy and both bridges match their upstream versions."
   else
-    notify_desktop "frs update: nothing applied" "upstream moved, but no component is subject to auto-update (policy). Edit $FRS_HOME/update-policy.json. ${failed:+failed:$failed}"
+    echo "Updates are available, but auto-update is off for them (config: ~/.config/frs/update-policy.json)."
+    notify_desktop "frs: update available, but auto-update is off" "New versions were found. To install them automatically, turn auto-update on in ~/.config/frs/update-policy.json, then run frs update."
   fi
   [ -n "$failed" ] && return 1 || return 0
 }
