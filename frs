@@ -1338,7 +1338,9 @@ PYEOF
   fi
 }
 
-cmd_update() { # apply updates to policy subjects; notify-only components just reported
+cmd_update() { # apply updates to policy subjects; --force re-stages the carrier regardless
+  local force=0
+  [ "${1:-}" = "--force" ] && force=1
   upd_newness
   fetch_stack || die "stack fetch failed — cannot update"
   env_init
@@ -1356,10 +1358,13 @@ cmd_update() { # apply updates to policy subjects; notify-only components just r
         && warn "manager at $0 is a dev checkout — self-update skipped (tree copy differs)" ;;
   esac
   local updated="" failed=""
-  case " $(upd_policy carrier) $UPD_CARRIER_NEW " in
-    *" auto 1 "*)
-      install_carrier "update" && updated+=" carrier" || failed+=" carrier" ;;
-  esac
+  if [ "$force" = 1 ]; then
+    # --force: re-stage the carrier from origin regardless of newness
+    # (repair/restage path); newness still governs the other components
+    install_carrier "force" && updated+=" carrier (forced re-stage)" || failed+=" carrier"
+  elif [ "$UPD_CARRIER_NEW" = 1 ] && [ "$(upd_policy carrier)" = auto ]; then
+    install_carrier "update" && updated+=" carrier" || failed+=" carrier"
+  fi
   case " $(upd_policy opencode) $UPD_OC_NEW " in
     *" auto 1 "*) update_opencode && updated+=" opencode" || failed+=" opencode" ;;
   esac
@@ -1370,8 +1375,10 @@ cmd_update() { # apply updates to policy subjects; notify-only components just r
   esac
   if [ -n "$updated" ]; then
     notify_desktop "frs update complete" "updated:$updated${failed:+ | FAILED:$failed}. Gates enforced; .prev rollback available."
+  elif [ "$UPD_CARRIER_NEW" = 0 ] && [ "$UPD_OC_NEW" = 0 ] && [ "$UPD_GSB_NEW" = 0 ]; then
+    notify_desktop "frs update: all components current" "origin matches the live install — nothing to fetch."
   else
-    notify_desktop "frs update: nothing applied" "no component is both upstream-new and policy=auto. ${failed:+failed:$failed}"
+    notify_desktop "frs update: nothing applied" "upstream moved, but no component is subject to auto-update (policy). Edit $FRS_HOME/update-policy.json. ${failed:+failed:$failed}"
   fi
   [ -n "$failed" ] && return 1 || return 0
 }
@@ -1476,7 +1483,7 @@ case "$cmd" in
   uninstall) cmd_uninstall "$@" ;;
   adopt) cmd_adopt ;;
   check) cmd_check "$@" ;;
-  update) cmd_update ;;
+  update) cmd_update "$@" ;;
   agentic) cmd_agentic "$@" ;;
   aa) cmd_aa "$@" ;;
   *) die "unknown command: $cmd (try: frs info)" ;;
