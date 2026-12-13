@@ -12,7 +12,7 @@
 #        FRS_GSB_VER = gsb release tag (default v0.4.5)
 set -u
 
-REPO="${FRS_REPO:-__OWNER__/frs}"
+REPO="${FRS_REPO:-kirijin/frs}"
 REF="${FRS_REF:-main}"
 GSBVER="${FRS_GSB_VER:-v0.4.5}"
 ROOT="$HOME/.redact-proxy"
