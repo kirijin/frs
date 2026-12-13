@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Free-Redacted Stack
+Comment=Local free-model access stack (scrubbing proxy + bridges)
+Icon=frs
+NoDisplay=true

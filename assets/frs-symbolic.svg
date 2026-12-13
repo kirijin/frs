@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <path d="M128 34 L198 60 V126 C198 174 168 206 128 224 C88 206 58 174 58 126 V60 Z" fill="none" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/>
-  <rect x="90" y="98" width="76" height="13" rx="6.5" fill="currentColor"/>
-  <rect x="90" y="126" width="52" height="13" rx="6.5" fill="currentColor"/>
-  <rect x="90" y="154" width="34" height="13" rx="6.5" fill="currentColor"/>
-  <rect x="124" y="154" width="32" height="13" rx="6.5" fill="currentColor"/>
+  <path fill-rule="evenodd" fill="currentColor" d="
+    M128 30 L202 57 V128 C202 178 170 210 128 228 C86 210 54 178 54 128 V57 Z
+    M90 96 h76 v14 h-76 Z
+    M90 124 h52 v14 h-52 Z
+    M90 152 h34 v14 h-34 Z
+    M124 152 h32 v14 h-32 Z"/>
 </svg>

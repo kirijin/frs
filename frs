@@ -1079,9 +1079,12 @@ print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
   mkdir -p "$HOME/.local/share/icons/hicolor/scalable/apps" \
            "$HOME/.local/share/icons/hicolor/symbolic/apps"
   if [ -f "$CACHE/src/assets/frs.svg" ] && [ -f "$CACHE/src/assets/frs-symbolic.svg" ]; then
+    mkdir -p "$HOME/.local/share/applications"
     cp "$CACHE/src/assets/frs.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/frs.svg" \
       && cp "$CACHE/src/assets/frs-symbolic.svg" "$HOME/.local/share/icons/hicolor/symbolic/apps/frs-symbolic.svg" \
-      && ok "notification icons installed (color + symbolic -> hicolor)"
+      && cp "$CACHE/src/assets/frs.desktop" "$HOME/.local/share/applications/frs.desktop" \
+      && command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 >/dev/null 2>&1 || true
+    ok "notification icons + desktop entry installed (color, symbolic, header icon via app match)"
   fi
   # updateability notifier: read-only 6h drift check across all three
   # components; updates apply only to policy=auto subjects
