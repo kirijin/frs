@@ -250,8 +250,11 @@ def cmd_keys(args):
     return 1
 
 
-def cmd_check():
+def cmd_check(as_json=False):
     res = upd_newness()
+    if as_json:
+        print(json.dumps(res))
+        return 0
     any_new = False
     for comp in ("carrier", "opencode", "gsb"):
         r = res[comp]
@@ -385,7 +388,7 @@ def main():
     if cmd == "keys":
         return cmd_keys(args)
     if cmd == "check":
-        return cmd_check()
+        return cmd_check("--json" in args)
     if cmd == "update":
         return cmd_update(args)
     if cmd == "uninstall":

@@ -100,7 +100,7 @@ Ok "stack fetched ($Ref)"
 # ---- 5. stage (flat at the stack root)
 Step "5. stage"
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
-foreach ($f in @('redactproxy.py','frsman.py','test_ordering.py','test_failover_guard.py','test_compaction.py','smoke.py','agentic-probe.py','aa-fetch.py')) {
+foreach ($f in @('redactproxy.py','frsman.py','frs-notify.ps1','test_ordering.py','test_failover_guard.py','test_compaction.py','smoke.py','agentic-probe.py','aa-fetch.py')) {
   $src = Join-Path $stage "stack\$f"
   if (Test-Path $src) { Copy-Item $src (Join-Path $Root $f) -Force }
 }
@@ -168,6 +168,12 @@ foreach ($i in 1..24) {
   } catch {}
 }
 if ($ok) { Ok ("carrier serving {0} models on :8130" -f $m.data.Count) } else { Fail "carrier /v1/models failed after start" }
+$notifyPs = Join-Path $Root 'frs-notify.ps1'
+if (Test-Path $notifyPs) {
+  schtasks /create /tn frs-version-check /tr "powershell -ExecutionPolicy Bypass -File \`"$notifyPs\`"" /sc hourly /mo 6 /f 2>&1 | Out-Null
+  if ($LASTEXITCODE -eq 0) { Ok "updateability notifier scheduled (frs-version-check, every 6h)" }
+  else { Warn "notifier task registration failed - frsman check works manually" }
+}
 
 # ---- 9. gsb (optional component)
 Step "9. gsb (Gemini bridge)"
