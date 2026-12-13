@@ -68,6 +68,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import threading
@@ -1056,6 +1057,15 @@ class Handler(BaseHTTPRequestHandler):
         self._forward("DELETE")
 
 
+class CarrierServer(ThreadingHTTPServer):
+    """daemon_threads=False: the graceful drain (server_close) must WAIT for
+    in-flight handler threads. The stock ThreadingHTTPServer sets
+    daemon_threads=True, and socketserver's thread registry skips daemon
+    threads — so interpreter exit killed mid-flight responses at SIGTERM
+    (measured 2026-12-13: RemoteDisconnected despite the drain handler)."""
+    daemon_threads = False
+
+
 def main():
     host, _, port = LISTEN.rpartition(":")
     load_discovered()
@@ -1063,14 +1073,32 @@ def main():
     threading.Thread(target=health_loop, daemon=True).start()
     if DISCOVER_ROUTES:
         threading.Thread(target=discovery_loop, daemon=True).start()
-    srv = ThreadingHTTPServer((host or "127.0.0.1", int(port)), Handler)
+    srv = CarrierServer((host or "127.0.0.1", int(port)), Handler)
     print(f"redactproxy: {LISTEN} -> {UPSTREAM} "
           f"({len(EXACT)} exact rules, {len(SHAPES)} shapes, "
           f"{len(CATALOG_MODELS)} models, discover={DISCOVER_ROUTES})", flush=True)
+
+    def _drain(signum, _frame):
+        # graceful drain on SIGTERM/SIGINT (systemd stop/restart): stop the
+        # accept loop, then let server_close() join the handler threads —
+        # in-flight model requests finish on the old process instead of
+        # dying with ECONNRESET (shutdown() must NOT run on the
+        # serve_forever thread — it waits on that loop's event — so it is
+        # called from a side thread)
+        print(f"redactproxy: signal {signum} — draining in-flight requests",
+              flush=True)
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _drain)
+    signal.signal(signal.SIGINT, _drain)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         sys.exit(0)
+    # drain complete: close the listener; block_on_close joins the
+    # non-daemon handler threads so responses in flight are written out
+    srv.server_close()
+    sys.exit(0)
 
 
 if __name__ == "__main__":

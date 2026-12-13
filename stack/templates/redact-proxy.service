@@ -6,6 +6,10 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 %h/.redact-proxy/redactproxy.py
+# graceful drain: the carrier finishes in-flight requests (up to its 300s
+# request timeout + slack) before exiting on SIGTERM — a restart mid-model
+# never truncates a live answer
+TimeoutStopSec=320
 Environment=REDACT_UPSTREAM=https://freeinference.org
 Environment=REDACT_LISTEN=127.0.0.1:8130
 Restart=on-failure
