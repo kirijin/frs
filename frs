@@ -1162,7 +1162,7 @@ notify_desktop() { # title body [notify-send args...]
   if have notify-send; then
     # user units lack the session bus address by default — derive it
     DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}" \
-      notify-send --app-name="Free-Redact Stack" "$title" "$body" "$@" 2>/dev/null || \
+      notify-send --app-name="Free-Redacted Stack" "$title" "$body" "$@" 2>/dev/null || \
       echo "[notify unavailable] $title: $body"
   else
     echo "[notify unavailable] $title: $body"
