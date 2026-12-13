@@ -87,7 +87,7 @@ if ($cert -and (Test-Path $cert.Trim())) {
 Step "4. fetch the stack (ref $Ref)"
 $tarball = Join-Path $env:TEMP ('frs-stack-' + [guid]::NewGuid().ToString('N') + '.tar.gz')
 $dl = $false
-foreach ($rp in @("refs/heads/$Ref", "refs/tags/$Ref")) {
+foreach ($rp in @("refs/heads/$Ref", "$Ref", "refs/tags/$Ref")) {
   $url = "https://codeload.github.com/$Repo/tar.gz/$rp"
   try {
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tarball -ErrorAction Stop
