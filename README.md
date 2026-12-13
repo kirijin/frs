@@ -12,9 +12,11 @@ One-command installer/manager for a local free-model access stack:
 a scrubbing carrier proxy with failover, two satellite bridges, and
 per-model intelligence/tool-calling scores.
 
-Native on Linux and Windows. macOS gets a dedicated script in a later
-release; WSL2 runs the Linux path verbatim (systemd inside the distro,
-proven for the bridge).
+Native on Linux and Windows; the Windows path is verified end to end
+on a real Windows 11 machine (install, gated update, reboot
+persistence). macOS gets a dedicated script in a later release, and
+WSL2 runs the Linux path verbatim (systemd inside the distro, proven
+for the bridge).
 
 ## What this is, in plain words
 
@@ -61,6 +63,14 @@ script, PowerShell gets the Windows installer (the carrier + the
 Gemini bridge natively; the OpenCode bridge runs under WSL2, where
 the TLS gate is proven).
 
+The Windows installer needs no admin rights. It probes for Python
+3.11+ in the standard locations, stages the stack into
+`%USERPROFILE%\.redact-proxy`, registers two scheduled tasks that
+run at logon (the carrier and the Gemini bridge), and imports keys
+from a legacy env if one exists. Re-running the one-liner is the
+update path: regression gates run first, and the previous version
+is kept in `.prev` for rollback.
+
 Options you can pipe through:
 
 - `--components carrier,opencode,gsb` (satellites imply the carrier)
@@ -75,10 +85,11 @@ Options you can pipe through:
 
 Running `frs` with no arguments opens the interactive menu instead.
 
-Tested on debian 13 and fedora 43 (full stack, systemd), and on
-alpine 3.20 and arch containers (pristine boxes: every missing
-prerequisite, from curl up to systemd, fails with a named message
-instead of a crash).
+Tested on debian 13 and fedora 43 (full stack, systemd), on alpine
+3.20 and arch containers (pristine boxes: every missing prerequisite,
+from curl up to systemd, fails with a named message instead of a
+crash), and on Windows 11 24H2 (install, gated update, reboot
+persistence, 98-model roster).
 
 ## What you get
 
@@ -131,6 +142,23 @@ are claims and which are measurements.
                               of newness (repair path); other components
                               still follow their policy
 
+### Windows management
+
+    python %USERPROFILE%\.redact-proxy\frsman.py status
+                              tasks, endpoints, roster with context
+                              provenance (same schema as frs status)
+    python %USERPROFILE%\.redact-proxy\frsman.py health
+    python %USERPROFILE%\.redact-proxy\frsman.py check --json
+                              updateability: origin commit vs the
+                              installed stamp, per component
+    python %USERPROFILE%\.redact-proxy\frsman.py update --force
+    python %USERPROFILE%\.redact-proxy\frsman.py uninstall
+
+A notifier task checks upstream hourly and raises a Windows toast
+when a component drifts (a marker file carries the message when the
+session is headless). Re-running the install one-liner is always
+safe: gates and rollback protect every swap.
+
 ## Scores
 
 - **AG** is a self-measured tool-calling probe (4 checks: selection,
@@ -155,10 +183,6 @@ canonical file directly (`REDACT_DOTENV`).
 
 Outlined and designed, not fully polished yet. In the order they land:
 
-- **Windows installer**: a dedicated `frs-win.ps1` (schtasks service
-  pattern, TLS-certified python, no WSL). Groundwork exists:
-  `deploy/PLATFORMS.md` documents the measured win11 deploy, and the
-  legacy `deploy/setup-win.ps1` carries the partial path.
 - **macOS installer**: a dedicated `frs-mac.sh` (launchd equivalents
   of the three user units). Groundwork: the `deploy/PLATFORMS.md`
   matrix, with the dispatch pattern proven in the mark-dawn installer
