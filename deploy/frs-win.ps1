@@ -160,7 +160,7 @@ set REDACT_DOTENV=$EnvF
 set REDACT_LISTEN=127.0.0.1:8130
 "$py" "$Root\redactproxy.py"
 "@
-schtasks /create /tn frs-carrier /tr "cmd /c \"$carrierCmd\"" /sc onlogon /f 2>&1 | Out-Null
+schtasks /create /tn frs-carrier /tr "\"$carrierCmd\"" /sc onlogon /f 2>&1 | Out-String | ForEach-Object { if ($_) { Write-Output ("  schtasks: " + $_.Trim()) } }
 if ($LASTEXITCODE -ne 0) { Fail "schtasks create failed (frs-carrier)" }
 schtasks /run /tn frs-carrier 2>&1 | Out-Null
 $ok = $false
