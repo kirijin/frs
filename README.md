@@ -1,6 +1,12 @@
 # frs — Free-Redacted Stack
 
+<p align="center">
+  <img src="assets/frs.svg" width="160" alt="frs logo">
+</p>
+
 [README in Russian / Русская версия](README_RU.md)
+
+For the GitHub share card, upload `assets/frs-social-preview.png` under repo Settings → General → Social preview.
 
 One-command installer/manager for a local free-model access stack:
 a scrubbing carrier proxy with failover, two satellite bridges, and
