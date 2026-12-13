@@ -214,7 +214,8 @@
     "gemini",
     "cerebras",
     "inception",
-    "gemini-web"
+    "gemini-web",
+    "ovh"
   ],
   "supplementary": {
     "_doc": "Utility class (ASR/TTS/embeddings/safety-guard): sorted last in /v1/models, after every chat model. ids = exact match, patterns = substring match.",
@@ -272,6 +273,17 @@
         "robotics",
         "decision",
         "argon"
+      ]
+    },
+    "ovh": {
+      "exclude": [
+        "tts",
+        "Embedding",
+        "Guard",
+        "stable-diffusion",
+        "diffusion",
+        "vl-",
+        "VL-"
       ]
     }
   }
