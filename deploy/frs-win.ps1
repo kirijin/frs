@@ -143,7 +143,7 @@ if (-not (Test-Path $EnvF)) {
   Set-Content -NoNewline -Encoding ASCII -Path $EnvF -Value ''
   Ok "canonical env created: $EnvF"
 } else { Ok "canonical env kept: $EnvF" }
-icacls $EnvF /inheritance:r /grant:r "$env:USERNAME:F" | Out-Null
+icacls $EnvF /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
 # key scan: API-ish keys from a legacy hermes dotenv when present (once)
 $hermesEnv = Join-Path $env:USERPROFILE '.hermes\.env'
 if ((Test-Path $hermesEnv) -and ((Get-Content $EnvF | Where-Object { $_ -match '=' }).Count -eq 0)) {
