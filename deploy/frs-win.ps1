@@ -160,7 +160,7 @@ set REDACT_DOTENV=$EnvF
 set REDACT_LISTEN=127.0.0.1:8130
 "$py" "$Root\redactproxy.py"
 "@
-schtasks /create /tn frs-carrier /tr "\"$carrierCmd\"" /sc onlogon /f 2>&1 | Out-String | ForEach-Object { if ($_) { Write-Output ("  schtasks: " + $_.Trim()) } }
+schtasks /create /tn frs-carrier /tr "`"$carrierCmd`"" /sc onlogon /f 2>&1 | Out-String | ForEach-Object { if ($_) { Write-Output ("  schtasks: " + $_.Trim()) } }
 if ($LASTEXITCODE -ne 0) { Fail "schtasks create failed (frs-carrier)" }
 schtasks /run /tn frs-carrier 2>&1 | Out-Null
 $ok = $false
@@ -205,7 +205,7 @@ $confKey = ((Get-Content $conf) | Where-Object { $_ -like 'BRIDGE_API_KEY=*' }) 
 $lines = @(Get-Content $EnvF -ErrorAction SilentlyContinue | Where-Object { $_ -notlike 'GSB_API_KEY=*' })
 $lines += "GSB_API_KEY=$confKey"
 Set-Content -Encoding ASCII -Path $EnvF -Value $lines
-schtasks /create /tn frs-gsb /tr "\"$gsbExe\" --web" /sc onlogon /f 2>&1 | Out-Null
+schtasks /create /tn frs-gsb /tr "`"$gsbExe`" --web" /sc onlogon /f 2>&1 | Out-Null
 schtasks /run /tn frs-gsb 2>&1 | Out-Null
 $ok = $false
 foreach ($i in 1..15) {
