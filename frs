@@ -1162,7 +1162,7 @@ notify_desktop() { # title body [notify-send args...]
   if have notify-send; then
     # user units lack the session bus address by default — derive it
     DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}" \
-      notify-send --app-name="Free-Redacted Stack" "$title" "$body" "$@" 2>/dev/null || \
+      notify-send --app-name="🛡 Free-Redacted Stack" "$title" "$body" "$@" 2>/dev/null || \
       echo "[notify unavailable] $title: $body"
   else
     echo "[notify unavailable] $title: $body"
@@ -1332,14 +1332,14 @@ cmd_check() { # frs check [--notify] — newness report; --notify adds the actio
   # action button: notify-send blocks until clicked/expired; Update runs the
   # gated updater as a user unit so it survives this process and journals
   local choice
-  choice="$(notify_desktop "🛡 Updates available — AI proxy stack" "$(printf '%b' "$body")" \
+  choice="$(notify_desktop "Updates available — AI proxy stack" "$(printf '%b' "$body")" \
     --action "update=Update" --action "later=Later" --expire-time=900000 2>/dev/null)"
   if [ "$choice" = "update" ] && [ -n "$subjects" ]; then
     systemd-run --user --unit=frs-update "$0" update >/dev/null 2>&1 \
       && echo "The update is running now — a notification will tell you when it is done." \
       || { "$0" update >/dev/null 2>&1 & echo "The update is running in the background — a notification will tell you when it is done."; }
   elif [ "$choice" = "update" ]; then
-    notify_desktop "🛡 Update available, but auto-update is off" "The new version is there, but nothing updates automatically. Turn auto-update on in ~/.config/frs/update-policy.json, then run frs update."
+    notify_desktop "Update available, but auto-update is off" "The new version is there, but nothing updates automatically. Turn auto-update on in ~/.config/frs/update-policy.json, then run frs update."
   elif [ -z "$choice" ] && ! have notify-send; then
     # no notification daemon reachable (headless/SSH): leave a queryable
     # marker so drift is never silent — frs check reports it
@@ -1401,10 +1401,10 @@ cmd_update() { # apply updates to policy subjects; --force re-stages the carrier
   case " $failed " in *" gsb "*) done_txt+="The Gemini bridge update FAILED — its previous version is still in place. ";; esac
   if [ -n "$updated" ] || [ -n "$failed" ]; then
     echo "$done_txt"
-    notify_desktop "🛡 Update finished" "$done_txt"
+    notify_desktop "Update finished" "$done_txt"
   elif [ "$UPD_CARRIER_NEW" = 0 ] && [ "$UPD_OC_NEW" = 0 ] && [ "$UPD_GSB_NEW" = 0 ]; then
     echo "Everything is already up to date — nothing to install."
-    notify_desktop "🛡 Everything is up to date" "The AI proxy and both bridges match their upstream versions."
+    notify_desktop "Everything is up to date" "The AI proxy and both bridges match their upstream versions."
   else
     echo "Updates are available, but auto-update is off for them (config: ~/.config/frs/update-policy.json)."
     notify_desktop "Update available, but auto-update is off" "New versions were found. To install them automatically, turn auto-update on in ~/.config/frs/update-policy.json, then run frs update."
