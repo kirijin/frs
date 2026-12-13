@@ -159,17 +159,17 @@ else
   ok "canonical env kept: $ENVF"
 fi
 chmod 600 "$ENVF"
-STAMPMSG="$( "$VPY" - "$STAMP" "$REPO" "$REF" <<'PYEOF'
+STAMPMSG="$( "$VPY" - "$STAMP" "$REPO" "$REF" "$GSBVER" <<'PYEOF'
 import json, sys, os
-stamp, repo, ref = sys.argv[1], sys.argv[2], sys.argv[3]
+stamp, repo, ref, gsbver = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 path = os.path.expanduser("~/.config/frs/state.json")
 s = {}
 try:
     with open(path) as f: s = json.load(f)
 except Exception: pass
-s["resolved_commit"], s["repo"], s["ref"] = stamp, repo, ref
+s["resolved_commit"], s["repo"], s["ref"], s["gsb_ver"] = stamp, repo, ref, gsbver
 with open(path, "w") as f: json.dump(s, f, indent=1)
-print("state stamped (resolved_commit %s)" % stamp[:7])
+print("state stamped (resolved_commit %s, gsb %s)" % (stamp[:7], gsbver))
 PYEOF
 )"
 [ -n "$STAMPMSG" ] && ok "$STAMPMSG" || warn "state stamp write failed"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""frsman.py - the Free-Redacted Stack runtime manager (Windows-first).
+"""frsman.py - the Free-Redacted Stack runtime manager (Windows + macOS).
 
 Commands:
   status                    task states + endpoint health + roster size
@@ -11,9 +11,10 @@ Commands:
   uninstall [--purge-keys]  remove tasks + stack (keys kept unless purged)
 
 Same state schema as the Linux frs (~/.config/frs/state.json). Pure
-stdlib. The task cycle (schtasks) is Windows-only by design; on other
-hosts the file swap happens and the reload step reports n/a - the Linux
-frs CLI owns service management there.
+stdlib. The task layer dispatches by platform: schtasks on Windows,
+launchd (LaunchAgents frs.*.plist + bootout/kickstart) on macOS; on
+other hosts the file swap happens and the reload step reports n/a - the
+Linux frs CLI owns service management there.
 """
 import json
 import os
@@ -27,10 +28,17 @@ ROOT = os.path.join(HOME, ".redact-proxy")
 CONF = os.path.join(HOME, ".config", "frs")
 ENVF = os.path.join(CONF, ".env")
 STATE = os.path.join(CONF, "state.json")
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 UA = "redactproxy/1.0"
+if IS_MAC and not os.environ.get("SSL_CERT_FILE"):
+    try:
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    except Exception:
+        pass
 CARRIER = "http://127.0.0.1:8130"
 GSB = "http://127.0.0.1:20133"
-IS_WIN = sys.platform == "win32"
 
 
 def state_read():
@@ -83,21 +91,48 @@ def http(url, method="GET", data=None, headers=None, timeout=45):
         return None, (type(e).__name__ + ": " + str(e)[:120]).encode()
 
 
+LAUNCH_PLIST = {
+    "frs-carrier": "frs.carrier.plist",
+    "frs-gsb": "frs.gsb.plist",
+}
+
+
+def _launch_label(name):
+    """frs-carrier -> frs.carrier (the launchd label for a task name)."""
+    return name.replace("-", ".")
+
+
+def _gui_domain():
+    return "gui/%d" % os.getuid()
+
+
 def task_cycle(name):
-    """Windows task reload: /end then /run. n/a elsewhere (the Linux frs
-    CLI owns service management on non-Windows hosts)."""
-    if not IS_WIN:
-        return "task reload: n/a on this host (use the platform service manager)"
-    subprocess.run(["schtasks", "/end", "/tn", name], capture_output=True)
-    r = subprocess.run(["schtasks", "/run", "/tn", name], capture_output=True, text=True)
-    return "task %s reloaded" % name if r.returncode == 0 else "task %s reload failed" % name
+    """Windows: /end then /run. macOS: kickstart -k (launchd restarts the
+    label; the carrier's drain handler protects in-flight requests).
+    n/a elsewhere (the Linux frs CLI owns service management there)."""
+    if IS_WIN:
+        subprocess.run(["schtasks", "/end", "/tn", name], capture_output=True)
+        r = subprocess.run(["schtasks", "/run", "/tn", name], capture_output=True, text=True)
+        return "task %s reloaded" % name if r.returncode == 0 else "task %s reload failed" % name
+    if IS_MAC:
+        r = subprocess.run(["launchctl", "kickstart", "-k",
+                            "%s/%s" % (_gui_domain(), _launch_label(name))],
+                           capture_output=True, text=True)
+        return "service %s reloaded" % _launch_label(name) if r.returncode == 0 else "service %s reload failed: %s" % (_launch_label(name), r.stderr.strip()[:80])
+    return "task reload: n/a on this host (use the platform service manager)"
 
 
 def task_state(name):
-    if not IS_WIN:
-        return "n/a"
-    r = subprocess.run(["schtasks", "/query", "/tn", name], capture_output=True, text=True)
-    return "registered" if r.returncode == 0 else "not registered"
+    if IS_WIN:
+        r = subprocess.run(["schtasks", "/query", "/tn", name], capture_output=True, text=True)
+        return "registered" if r.returncode == 0 else "not registered"
+    if IS_MAC:
+        r = subprocess.run(["launchctl", "print", "%s/%s" % (_gui_domain(), _launch_label(name))],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return "not registered"
+        return "registered, running" if "state = running" in r.stdout else "registered"
+    return "n/a"
 
 
 def probe(url, timeout=8):
@@ -138,6 +173,7 @@ def upd_newness():
     repo = s.get("repo") or ""
     ref = (s.get("ref") or "main").strip('"')
     stamp = (s.get("resolved_commit") or "").strip('"')
+    stamp_is_sha = len(stamp) == 40 and all(c in "0123456789abcdef" for c in stamp.lower())
     def _entry(new, detail):
         return {"new": new, "detail": detail}
     res = {"carrier": _entry(None, "no repo stamped - run the installer"),
@@ -148,6 +184,8 @@ def upd_newness():
         if j and j.get("sha"):
             if not stamp:
                 res["carrier"] = _entry(False, "no installed stamp - treated as current")
+            elif not stamp_is_sha:
+                res["carrier"] = _entry(False, "installed ref %s (commit stamp unavailable) - treated as current" % stamp)
             elif j["sha"] != stamp:
                 res["carrier"] = _entry(True, "installed %s -> origin %s" % (stamp[:7], j["sha"][:7]))
             else:
@@ -354,7 +392,7 @@ def cmd_update(args):
         dst = os.path.join(ROOT, f)
         if os.path.isfile(src) and not os.path.isfile(dst):
             os.replace(src, dst)   # virgin-only: never clobber live configs
-    if IS_WIN:
+    if IS_WIN or IS_MAC:
         print(task_cycle("frs-carrier"))
     else:
         print("files swapped - restart the carrier to activate (systemctl --user restart redact-proxy)")
@@ -369,6 +407,15 @@ def cmd_uninstall(args):
         for t in ("frs-carrier", "frs-gsb"):
             subprocess.run(["schtasks", "/end", "/tn", t], capture_output=True)
             subprocess.run(["schtasks", "/delete", "/tn", t, "/f"], capture_output=True)
+    if IS_MAC:
+        for t in ("frs-carrier", "frs-gsb"):
+            subprocess.run(["launchctl", "bootout", "%s/%s" % (_gui_domain(), _launch_label(t))],
+                           capture_output=True)
+        import os.path
+        for plist in LAUNCH_PLIST.values():
+            pf = os.path.join(HOME, "Library", "LaunchAgents", plist)
+            if os.path.isfile(pf):
+                os.remove(pf)
     import shutil
     shutil.rmtree(ROOT, ignore_errors=True)
     print("stack removed (keys %s)." % ("purged" if purge else "kept at %s" % ENVF))

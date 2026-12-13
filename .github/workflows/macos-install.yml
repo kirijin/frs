@@ -29,7 +29,21 @@ jobs:
           launchctl print "gui/$UID_N/frs.gsb" | grep -q "frs.gsb" && echo "gsb label ok"
           curl -s --max-time 10 http://127.0.0.1:8130/v1/models | python3 -c "import sys,json; d=json.load(sys.stdin); print('carrier models:', len(d.get('data', [])))"
 
-      - name: frsman check (OS-neutral part; status/uninstall land in Phase 2)
+      - name: frsman status + check
         run: |
           PY="$HOME/.redact-proxy/venv/bin/python"
+          "$PY" "$HOME/.redact-proxy/frsman.py" status
           "$PY" "$HOME/.redact-proxy/frsman.py" check --json
+
+      - name: Uninstall (launchd bootout + plists removed)
+        run: |
+          PY="$HOME/.redact-proxy/venv/bin/python"
+          "$PY" "$HOME/.redact-proxy/frsman.py" uninstall
+          [ ! -f "$HOME/.redact-proxy/redactproxy.py" ] && echo "stack removed"
+          [ ! -f "$HOME/Library/LaunchAgents/frs.carrier.plist" ] && echo "carrier plist removed"
+          [ ! -f "$HOME/Library/LaunchAgents/frs.gsb.plist" ] && echo "gsb plist removed"
+
+      - name: Reinstall (idempotence)
+        run: |
+          bash deploy/frs-mac.sh
+          curl -s --max-time 10 http://127.0.0.1:8130/v1/models | python3 -c "import sys,json; print('reinstall models:', len(json.load(sys.stdin).get('data', [])))"
