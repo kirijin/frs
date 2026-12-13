@@ -90,6 +90,8 @@ rp.PRUNED_ACTIVE.clear(); rp.PRUNED_ACTIVE.add("small1")
 rows = json.loads(rp.union_models_response())["data"]
 out["roster_ids"] = [r["id"] for r in rows]
 out["roster_ctx"] = {r["id"]: r.get("context_length") for r in rows}
+out["roster_src"] = {r["id"]: r.get("ctx_source") for r in rows}
+out["default_floor"] = rp.DEFAULT_CTX
 out["statuses_413"] = 413 in rp.FAILOVER_STATUSES
 # prune: aliased pin is SERVED when its upstream id is listed, even though
 # the display id can never appear in a lane listing
@@ -166,6 +168,14 @@ with tempfile.TemporaryDirectory() as td:
     check("aliased pin real miss counted once", g["aliased_pin_missing_after_real_miss"], 1)
     # G6
     check("413 not a failover status", g["statuses_413"], False)
+    # ctx_source contract: a guess never masquerades as a report
+    check("DEFAULT is the 32768 floor", g["default_floor"], 32768)
+    urow = [k for k in g["roster_src"] if k.startswith("unknown1 [zeta]")]
+    check("unknown1 ctx_source=default", g["roster_src"].get(urow[0]), "default")
+    mrow_src = [v for k, v in g["roster_src"].items() if k.startswith("mirror/big1 [mirror]")]
+    check("mirror ctx_source=inherited", mrow_src, ["inherited"])
+    brow = [v for k, v in g["roster_src"].items() if k.startswith("big1 [big]")]
+    check("pin ctx_source=pin", brow, ["pin"])
 
     # ---- run 2: same_model_only ----
     s = run_case(td, "same_model_only")

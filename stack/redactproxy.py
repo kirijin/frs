@@ -51,7 +51,10 @@ Env:
   REDACT_DISCOVER_TTL        default 604800 (7 days)
   REDACT_UNHEALTHY_RETRY     default 15 (seconds before a dead lane is retried)
   REDACT_CHAIN_DEADLINE      default 360 (max seconds for one client request)
-  REDACT_DEFAULT_CTX         default 262144 (context served for unknown models)
+  REDACT_DEFAULT_CTX         default 32768 (FLOOR served for models with no
+                             reported context anywhere — deliberately small so
+                             an unknown can never overstate; real windows come
+                             from pins, discovery capture or ctx-probe.py)
   REDACT_FAILOVER_MODE       ctx_guarded (default) | same_model_only | legacy —
                              the ctx guard: a hop may never shrink the served
                              window; same_model_only allows only same-upstream
@@ -284,7 +287,14 @@ def resolve_key_env(env_name, dotenv):
 
 (CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER,
  CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS) = load_catalog()
-DEFAULT_CTX = int(os.environ.get("REDACT_DEFAULT_CTX", "262144"))
+# Served for models with NO reported context anywhere. This is a FLOOR, not
+# a guess: it must be small enough that no real chat model in the fleet
+# serves less — overstating an unknown window builds sessions the upstream
+# truncates mid-flight (the 2026-12-13 qwen-3-30b incident: served 262144,
+# real 40960). Real windows come from catalog pins, discovery capture, or
+# ctx-probe.py measurement; /v1/models rows carry ctx_source to tell them
+# apart. Override only with evidence.
+DEFAULT_CTX = int(os.environ.get("REDACT_DEFAULT_CTX", "32768"))
 
 
 def is_supplementary(mid):
@@ -712,16 +722,27 @@ def union_models_response():
             entry = {}
         # served ctx must resolve EXACTLY like the guard's _served_ctx:
         # pin > own capture > shared-upstream capture (mirror pins inherit
-        # the live window of the upstream id they alias) > DEFAULT_CTX
+        # the live window of the upstream id they alias) > DEFAULT floor.
+        # ctx_source tells machine readers whether the number is MEASURED
+        # (pin/captured/inherited) or a conservative floor (default) — a
+        # guess must never masquerade as a report.
         reported = CATALOG_CTX.get(mid) or entry.get("ctx")
         if not reported and um and um != mid:
             ue = DISCOVERED.get(um)
             reported = ue.get("ctx") if isinstance(ue, dict) else None
+        if CATALOG_CTX.get(mid):
+            src = "pin"
+        elif entry.get("ctx"):
+            src = "captured"
+        elif reported:
+            src = "inherited"
+        else:
+            src = "default"
         ctx = reported or DEFAULT_CTX
-        rows.append((is_supplementary(mid), mid, route, ctx, entry, reported))
+        rows.append((is_supplementary(mid), mid, route, ctx, entry, reported, src))
     rows.sort(key=lambda r: (r[0], r[1].lower(), r[2].lower()))
     data = []
-    for supp, mid, route, ctx, entry, reported in rows:
+    for supp, mid, route, ctx, entry, reported, src in rows:
         label = f"{mid} [{route}]"
         if reported:
             label += f" {_fmt_ctx(reported)}"
@@ -731,7 +752,7 @@ def union_models_response():
         if ag is not None:
             label += f" AG-{ag}"
         row = {"id": label, "object": "model", "owned_by": route,
-               "context_length": ctx}
+               "context_length": ctx, "ctx_source": src}
         if entry.get("max_out"):
             row["max_completion_tokens"] = entry["max_out"]
         if entry.get("modality_in"):

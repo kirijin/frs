@@ -337,12 +337,15 @@ install_opencode() {
   local n; n=$(curl -sf "http://127.0.0.1:${PORT_OPENCODE}/v1/models" 2>/dev/null | python3 -c "import json,sys;print(len(json.load(sys.stdin).get('data',[])))" 2>/dev/null || echo 0)
   [ "${n:-0}" -gt 0 ] 2>/dev/null && ok "bridge serves ${n} free models" \
     || fail "bridge /v1/models empty — journalctl --user -u opencode-free-bridge"
+  # updateability stamp: the clone HEAD this deploy sits on (frs check compares
+  # it against upstream HEAD — commits, not tags or time)
+  state_set '["opencode_head"]' "\"$(git -C "$BRIDGE_DIR" rev-parse HEAD 2>/dev/null || true)\""
 }
 
 # ---------------------------------------------------------------- gsb
 install_gsb() {
   step "${1:+[$1] }gemini-stealth-bridge (:${PORT_GSB})"
-  local ver="v0.4.5" bin="$HOME/.local/bin/gsb"
+  local ver="${FRS_GSB_VER:-v0.4.5}" bin="$HOME/.local/bin/gsb"
   local arch; case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) fail "unsupported architecture: $(uname -m)"; return;; esac
   mkdir -p "$HOME/.local/bin" "$GSB_DIR/accounts"
   local tmp ok_dl=0
@@ -375,6 +378,9 @@ install_gsb() {
   fi
   local gsbkey; gsbkey="$(grep '^BRIDGE_API_KEY=' "$conf" | cut -d= -f2)"
   env_upsert GSB_API_KEY "$gsbkey"
+  # updateability stamp: the release this binary came from (frs check compares
+  # the newest upstream release against it — commit-peeled, not tag-name trust)
+  state_set '["gsb_ver"]' "\"$ver\""
   ensure_unit_dir
   cp "$CACHE/src/deploy/gemini-stealth-bridge.service" "$UNIT_DIR/gemini-stealth-bridge.service" \
     && ok "unit staged from deploy/ (portable %h)"
@@ -1063,6 +1069,17 @@ print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
     state_set '["agents"]' "$(python3 -c "import json;print(json.dumps('${agents[*]}'.split()))")"
   fi
   state_set '["ref"]' "\"$REF\""
+  # updateability notifier: read-only 6h drift check across all three
+  # components; updates apply only to policy=auto subjects
+  # (~/.config/frs/update-policy.json: carrier=auto, bridges=notify default)
+  if [ -f "$CACHE/src/stack/templates/frs-version-check.service" ]; then
+    ensure_unit_dir
+    cp "$CACHE/src/stack/templates/frs-version-check.service" "$UNIT_DIR/" \
+      && cp "$CACHE/src/stack/templates/frs-version-check.timer" "$UNIT_DIR/" \
+      && { systemctl --user daemon-reload >/dev/null 2>&1 || true; \
+           systemctl --user enable --now frs-version-check.timer >/dev/null 2>&1 || true; \
+           ok "update notifier: frs-version-check.timer enabled (6h)"; }
+  fi
   say ""
   say "install complete — next: frs keys list · frs cookie · frs health"
 }
@@ -1129,6 +1146,202 @@ cmd_reinstall() {
     *" --agents"*) cmd_install "$@" ;;
     *) if [ -n "$saved" ]; then cmd_install "$@" --agents "$saved"; else cmd_install "$@"; fi ;;
   esac
+}
+
+# ------------------------------------------------------- updateability
+UPD_OC_REPO="https://github.com/azrinaldi/opencode-free-bridge.git"
+UPD_GSB_REPO="https://github.com/azrinaldi/gemini-stealth-bridge.git"
+
+notify_desktop() { # title body [notify-send args...]
+  local title="$1" body="$2"; shift 2
+  if have notify-send; then
+    # user units lack the session bus address by default — derive it
+    DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}" \
+      notify-send --app-name=frs "$title" "$body" "$@" 2>/dev/null || \
+      echo "[notify unavailable] $title: $body"
+  else
+    echo "[notify unavailable] $title: $body"
+  fi
+}
+
+upd_policy() { # upd_policy carrier -> auto|notify (default file written once)
+  [ -f "$FRS_HOME/update-policy.json" ] || \
+    printf '{"carrier":"auto","opencode":"notify","gsb":"notify"}\n' > "$FRS_HOME/update-policy.json"
+  python3 -c "import json,sys;print(json.load(open('$FRS_HOME/update-policy.json')).get('$1','notify'))" 2>/dev/null || echo notify
+}
+
+upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
+  UPD_CARRIER_NEW=0; UPD_OC_NEW=0; UPD_GSB_NEW=0; UPD_GSB_TAG=""; UPD_CARRIER_DETAIL=""; UPD_OC_DETAIL=""; UPD_GSB_DETAIL=""
+  local ref repo stamp upstream behind=""
+  ref="$(state_get '["ref"]' 'main' | tr -d '"')"
+  repo="${FRS_REPO:-$REPO_DEFAULT}"
+  stamp="$(state_get '["resolved_commit"]' '' | tr -d '"')"
+  upstream="$( { timeout 25 git ls-remote "https://github.com/${repo}.git" "refs/heads/${ref}" 2>/dev/null || true; } | awk 'NR==1{print $1}')"
+  if [ -n "$upstream" ]; then
+    if [ -d "$HOME/src/frs/.git" ] && [ -f "$CARRIER_DIR/redactproxy.py" ]; then
+      # precise path: the dev clone is the live code's provenance —
+      # direction-aware, so a locally-ahead tree never "updates" downward
+      { timeout 30 git -C "$HOME/src/frs" fetch origin --quiet 2>/dev/null; } || true
+      local lh rh
+      lh="$(sha256sum "$CARRIER_DIR/redactproxy.py" 2>/dev/null | awk '{print $1}')"
+      rh="$(git -C "$HOME/src/frs" show "HEAD:stack/redactproxy.py" 2>/dev/null | sha256sum | awk '{print $1}')"
+      if [ -n "$rh" ] && [ "$lh" = "$rh" ]; then
+        behind="$(git -C "$HOME/src/frs" rev-list --count "HEAD..origin/${ref}" 2>/dev/null || echo 0)"
+        if [ "${behind:-0}" -gt 0 ]; then
+          UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="origin/${ref} is ${behind} commit(s) ahead of the live source"
+        else
+          UPD_CARRIER_DETAIL="live == repo HEAD == upstream (current)"
+        fi
+      else
+        UPD_CARRIER_DETAIL="live redactproxy.py drifted from repo HEAD — reconcile by hand, never auto-updated"
+      fi
+    elif [ -n "$stamp" ] && [ "$upstream" != "$stamp" ]; then
+      UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="installed ${stamp:0:8} -> upstream ${upstream:0:8}"
+    else
+      UPD_CARRIER_DETAIL="installed stamp matches upstream (current)"
+    fi
+  else
+    UPD_CARRIER_DETAIL="upstream unreachable"
+  fi
+  local oc_head oc_up
+  oc_head="$(git -C "$BRIDGE_DIR" rev-parse HEAD 2>/dev/null || true)"
+  oc_up="$( { timeout 25 git ls-remote "$UPD_OC_REPO" HEAD 2>/dev/null || true; } | awk 'NR==1{print $1}')"
+  if [ -n "$oc_head" ] && [ -n "$oc_up" ]; then
+    if [ "$oc_head" != "$oc_up" ]; then
+      UPD_OC_NEW=1; UPD_OC_DETAIL="clone ${oc_head:0:8} -> upstream ${oc_up:0:8} (overlay re-applies on top)"
+    else
+      UPD_OC_DETAIL="clone matches upstream (current)"
+    fi
+  else
+    UPD_OC_DETAIL="clone or upstream unreachable"
+  fi
+  local gsb_pairs gsb_installed
+  gsb_installed="$(state_get '["gsb_ver"]' '' | tr -d '"')"
+  gsb_pairs="$( { timeout 25 git ls-remote "$UPD_GSB_REPO" 'refs/tags/v*' 2>/dev/null || true; } | sed 's/refs\/tags\///; s/\^{}$//')"
+  UPD_GSB_TAG="$(echo "$gsb_pairs" | awk '{print $2}' | sort -V | tail -1)"
+  if [ -n "$UPD_GSB_TAG" ]; then
+    # commit semantics: compare the peeled commit of the newest release tag
+    local gsb_up
+    gsb_up="$( { timeout 25 git ls-remote "$UPD_GSB_REPO" "refs/tags/${UPD_GSB_TAG}" "refs/tags/${UPD_GSB_TAG}^{}" 2>/dev/null || true; } | awk 'NR==1{print $1}')"
+    if [ -n "$gsb_installed" ] && [ "$UPD_GSB_TAG" != "$gsb_installed" ]; then
+      UPD_GSB_NEW=1; UPD_GSB_DETAIL="installed ${gsb_installed} -> release ${UPD_GSB_TAG} (${gsb_up:0:8})"
+    elif [ -z "$gsb_installed" ]; then
+      UPD_GSB_DETAIL="no installed stamp recorded — treating as current (run frs install to stamp)"
+    else
+      UPD_GSB_DETAIL="installed ${gsb_installed} matches newest release (current)"
+    fi
+  else
+    UPD_GSB_DETAIL="upstream unreachable"
+  fi
+}
+
+update_opencode() { # fetch + reset + overlay + gates (+ rollback on gate fail)
+  step "update opencode-free-bridge (fetch + reset + overlay + gates)"
+  have git || { fail "git missing"; return 1; }
+  have bun || { fail "bun missing"; return 1; }
+  local prev; prev="$(git -C "$BRIDGE_DIR" rev-parse HEAD 2>/dev/null || true)"
+  git -C "$BRIDGE_DIR" fetch origin --quiet 2>/dev/null || { fail "fetch failed"; return 1; }
+  git -C "$BRIDGE_DIR" reset --hard origin/HEAD --quiet 2>/dev/null || { fail "reset failed"; return 1; }
+  if [ -d "$CACHE/src/stack/opencode-bridge-overlay" ]; then
+    cp "$CACHE/src/stack/opencode-bridge-overlay/server.js" "$BRIDGE_DIR/" \
+      && cp "$CACHE/src/stack/opencode-bridge-overlay/identity.js" "$BRIDGE_DIR/" \
+      && cp "$CACHE/src/stack/opencode-bridge-overlay/test/"*.test.js "$BRIDGE_DIR/test/" 2>/dev/null || true
+    for f in egress-proxy.js gate-drill.js panel.js proxy.js transport-fingerprint.js tunnel-doctor.sh; do
+      cp "$CACHE/src/stack/opencode-bridge-overlay/$f" "$BRIDGE_DIR/$f" 2>/dev/null || true
+    done
+  fi
+  local gates_ok=1
+  ( cd "$BRIDGE_DIR" && bun test test/*.test.js >/dev/null 2>&1 ) || gates_ok=0
+  ( cd "$BRIDGE_DIR" && bun transport-fingerprint.js --check >/dev/null 2>&1 ) || gates_ok=0
+  ( cd "$BRIDGE_DIR" && bun gate-drill.js >/dev/null 2>&1 ) || gates_ok=0
+  if [ "$gates_ok" != 1 ]; then
+    fail "bridge gates failed — rolling back to ${prev:0:8}"
+    git -C "$BRIDGE_DIR" reset --hard "$prev" --quiet 2>/dev/null || true
+    if [ -d "$CACHE/src/stack/opencode-bridge-overlay" ]; then
+      cp "$CACHE/src/stack/opencode-bridge-overlay/server.js" "$BRIDGE_DIR/" 2>/dev/null || true
+      cp "$CACHE/src/stack/opencode-bridge-overlay/identity.js" "$BRIDGE_DIR/" 2>/dev/null || true
+    fi
+    return 1
+  fi
+  ok "bridge updated to $(git -C "$BRIDGE_DIR" rev-parse --short HEAD) — bun test + fingerprint + gate-drill pass"
+  state_set '["opencode_head"]' "\"$(git -C "$BRIDGE_DIR" rev-parse HEAD)\""
+  systemctl --user restart opencode-free-bridge >/dev/null 2>&1 || true
+}
+
+cmd_check() { # frs check [--notify] — newness report; --notify adds the action button
+  local notify=0; [ "${1:-}" = "--notify" ] && notify=1
+  upd_newness
+  local body="" subjects=""
+  local pc po pg
+  pc="$(upd_policy carrier)"; po="$(upd_policy opencode)"; pg="$(upd_policy gsb)"
+  if [ "$UPD_CARRIER_NEW" = 1 ]; then
+    body+="carrier: $UPD_CARRIER_DETAIL$([ "$pc" = auto ] && echo '  [updates automatically]')\n"
+    [ "$pc" = auto ] && subjects+=" carrier"
+  fi
+  if [ "$UPD_OC_NEW" = 1 ]; then
+    body+="opencode: $UPD_OC_DETAIL$([ "$po" = auto ] && echo '  [updates automatically]')\n"
+    [ "$po" = auto ] && subjects+=" opencode"
+  fi
+  if [ "$UPD_GSB_NEW" = 1 ]; then
+    body+="gsb: $UPD_GSB_DETAIL$([ "$pg" = auto ] && echo '  [updates automatically]')\n"
+    [ "$pg" = auto ] && subjects+=" gsb"
+  fi
+  if [ -z "$body" ]; then
+    [ "$notify" = 1 ] && exit 0          # silent when current
+    echo "all three components current:"
+    echo "  carrier : $UPD_CARRIER_DETAIL"
+    echo "  opencode: $UPD_OC_DETAIL"
+    echo "  gsb     : $UPD_GSB_DETAIL"
+    echo "policy ($(stat -c %n "$FRS_HOME/update-policy.json" 2>/dev/null || echo default)): carrier=$pc opencode=$po gsb=$pg"
+    return 0
+  fi
+  if [ "$notify" = 0 ]; then
+    printf "$body"
+    echo "policy: carrier=$pc opencode=$po gsb=$pg"
+    return 0
+  fi
+  # action button: notify-send blocks until clicked/expired; Update runs the
+  # gated updater as a user unit so it survives this process and journals
+  local choice
+  choice="$(notify_desktop "frs: updates available" "$(printf "$body")Click Update to apply the [auto] subjects." \
+    --action "update=Update" --action "later=Later" --expire-time=900000 2>/dev/null)"
+  if [ "$choice" = "update" ] && [ -n "$subjects" ]; then
+    systemd-run --user --unit=frs-update "$0" update >/dev/null 2>&1 \
+      && echo "frs update launched (unit frs-update)" \
+      || { "$0" update >/dev/null 2>&1 & echo "frs update launched (background)"; }
+  elif [ "$choice" = "update" ]; then
+    notify_desktop "frs: nothing to apply" "upstream moved, but no component is subject to auto-update (policy). Edit $FRS_HOME/update-policy.json"
+  fi
+}
+
+cmd_update() { # apply updates to policy subjects; notify-only components just reported
+  upd_newness
+  fetch_stack || die "stack fetch failed — cannot update"
+  env_init
+  # self-update the manager from the fetched tree first (running bash keeps
+  # executing in memory, so this is safe mid-run)
+  if [ -f "$CACHE/src/frs" ] && ! cmp -s "$CACHE/src/frs" "$0"; then
+    cp "$CACHE/src/frs" "$0" 2>/dev/null && ok "manager self-updated from the fetched tree"
+  fi
+  local updated="" failed=""
+  case " $(upd_policy carrier) $UPD_CARRIER_NEW " in
+    *" auto 1 "*)
+      install_carrier "update" && updated+=" carrier" || failed+=" carrier" ;;
+  esac
+  case " $(upd_policy opencode) $UPD_OC_NEW " in
+    *" auto 1 "*) update_opencode && updated+=" opencode" || failed+=" opencode" ;;
+  esac
+  case " $(upd_policy gsb) $UPD_GSB_NEW " in
+    *" auto 1 "*)
+      [ -n "$UPD_GSB_TAG" ] && FRS_GSB_VER="$UPD_GSB_TAG" install_gsb "update" \
+        && { state_set '["gsb_ver"]' "\"$UPD_GSB_TAG\""; systemctl --user restart gemini-stealth-bridge >/dev/null 2>&1 || true; updated+=" gsb"; } || failed+=" gsb" ;;
+  esac
+  if [ -n "$updated" ]; then
+    notify_desktop "frs update complete" "updated:$updated${failed:+ | FAILED:$failed}. Gates enforced; .prev rollback available."
+  else
+    notify_desktop "frs update: nothing applied" "no component is both upstream-new and policy=auto. ${failed:+failed:$failed}"
+  fi
+  [ -n "$failed" ] && return 1 || return 0
 }
 
 cmd_adopt() {
@@ -1230,6 +1443,8 @@ case "$cmd" in
   reinstall) cmd_reinstall "$@" ;;
   uninstall) cmd_uninstall "$@" ;;
   adopt) cmd_adopt ;;
+  check) cmd_check "$@" ;;
+  update) cmd_update ;;
   agentic) cmd_agentic "$@" ;;
   aa) cmd_aa "$@" ;;
   *) die "unknown command: $cmd (try: frs info)" ;;

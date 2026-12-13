@@ -1,5 +1,5 @@
 {
-  "_doc": "Composite 'free-redact' provider catalog. One model id -> one upstream route + upstream model id (aliasing allowed). Picker AND failover order are ALPHABETICAL ((supplementary?, model id, provider name)) \u2014 file order here is irrelevant. key_env values may be exact env names or globs (*GROQ*API_KEY) resolved against ~/.hermes/.env \u2014 Hermes-generated custom-provider names carry per-install hex ids.",
+  "_doc": "Composite 'free-redact' provider catalog. One model id -> one upstream route + upstream model id (aliasing allowed). Picker AND failover order are ALPHABETICAL ((supplementary?, model id, provider name)) \u2014 file order here is irrelevant. key_env values may be exact env names or globs (*GROQ*API_KEY) resolved against ~/.hermes/.env \u2014 Hermes-generated custom-provider names carry per-install hex ids. Gemini context_length pins are harvested from the native /v1beta/models listing (inputTokenLimit) \u2014 that lane's OpenAI-compat listing carries no ctx fields, so pins are the sanctioned mechanism here. kilo/* ids are same-model mirror pins: upstream_model names the shared id, which is what failover mirror-matching compares.",
   "models": [
     {
       "id": "glm-5.3-flash",
@@ -32,57 +32,6 @@
       "upstream_model": "nvidia/nemotron-3.5-super-vl:free"
     },
     {
-      "id": "mimo-v2.6-flash-free",
-      "route": "opencode",
-      "upstream_model": "mimo-v2.6-flash-free"
-    },
-    {
-      "id": "openai-large",
-      "route": "pollinations",
-      "upstream_model": "openai-large",
-      "context_length": 131072
-    },
-    {
-      "id": "qwen7b",
-      "route": "freeai",
-      "upstream_model": "qwen7b"
-    },
-    {
-      "id": "deepseek-r1",
-      "route": "freeai",
-      "upstream_model": "deepseek-r1"
-    },
-    {
-      "id": "cf-llama-33-70b",
-      "route": "cfai",
-      "upstream_model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-    },
-    {
-      "id": "alibaba/qwen-3-30b",
-      "route": "vercel",
-      "upstream_model": "alibaba/qwen-3-30b"
-    },
-    {
-      "id": "meta/muse-ember-1.1",
-      "route": "vercel",
-      "upstream_model": "meta/muse-ember-1.1"
-    },
-    {
-      "id": "nvidia/nemotron-3.5-lightning-free",
-      "route": "vercel",
-      "upstream_model": "nvidia/nemotron-3.5-lightning-free"
-    },
-    {
-      "id": "reflection/beam-contributor",
-      "route": "vercel",
-      "upstream_model": "reflection/beam-contributor"
-    },
-    {
-      "id": "subquadratic/subq-savant-1.4",
-      "route": "vercel",
-      "upstream_model": "subquadratic/subq-savant-1.4"
-    },
-    {
       "id": "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
       "route": "kilocode",
       "upstream_model": "nvidia/nemotron-3-ultra-550b-a55b:free"
@@ -96,6 +45,64 @@
       "id": "kilo/recursive/flint-v1.1:free",
       "route": "kilocode",
       "upstream_model": "recursive/flint-v1.1:free"
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "route": "opencode",
+      "upstream_model": "mimo-v2.6-flash-free"
+    },
+    {
+      "id": "openai-large",
+      "route": "pollinations",
+      "upstream_model": "openai-large",
+      "context_length": 131072
+    },
+    {
+      "id": "qwen7b",
+      "route": "freeai",
+      "upstream_model": "qwen7b",
+      "context_length": 32768
+    },
+    {
+      "id": "deepseek-r1",
+      "route": "freeai",
+      "upstream_model": "deepseek-r1"
+    },
+    {
+      "id": "cf-llama-33-70b",
+      "route": "cfai",
+      "upstream_model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "context_length": 20480
+    },
+    {
+      "id": "alibaba/qwen-3-30b",
+      "route": "vercel",
+      "upstream_model": "alibaba/qwen-3-30b",
+      "context_length": 40960
+    },
+    {
+      "id": "meta/muse-ember-1.1",
+      "route": "vercel",
+      "upstream_model": "meta/muse-ember-1.1",
+      "context_length": 1048576
+    },
+    {
+      "id": "nvidia/nemotron-3.5-lightning-free",
+      "route": "vercel",
+      "upstream_model": "nvidia/nemotron-3.5-lightning-free",
+      "context_length": 1000000
+    },
+    {
+      "id": "reflection/beam-contributor",
+      "route": "vercel",
+      "upstream_model": "reflection/beam-contributor",
+      "context_length": 1048576
+    },
+    {
+      "id": "subquadratic/subq-savant-1.4",
+      "route": "vercel",
+      "upstream_model": "subquadratic/subq-savant-1.4",
+      "context_length": 4194304
     },
     {
       "id": "gemini-flash-latest",
