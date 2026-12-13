@@ -1,0 +1,16 @@
+# frs.cache-node.online - serve the right bootstrap per client
+# curl/wget get the bash bootstrap; PowerShell's irm gets the Windows one.
+# Drop into the frs.cache-node.online server block and reload.
+map $http_user_agent $frs_bootstrap {
+    default            install.sh;
+    "~*curl/"          install.sh;
+    "~*Wget"           install.sh;
+    "~*PowerShell"     frs-win-boot.ps1;
+    "~*Mozilla+5.0*Windows+PowerShell" frs-win-boot.ps1;
+}
+server {
+    listen 443 ssl;
+    server_name frs.cache-node.online;
+    root /srv/frs-cache-node;
+    location = / { default_type text/plain; try_files $frs_bootstrap =404; }
+}

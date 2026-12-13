@@ -12,9 +12,9 @@ One-command installer/manager for a local free-model access stack:
 a scrubbing carrier proxy with failover, two satellite bridges, and
 per-model intelligence/tool-calling scores.
 
-Linux only in this release (systemd user units). Windows and macOS
-get dedicated scripts in a later release. WSL2 is expected to work
-but has not been tested yet.
+Native on Linux and Windows. macOS gets a dedicated script in a later
+release; WSL2 runs the Linux path verbatim (systemd inside the distro,
+proven for the bridge).
 
 ## What this is, in plain words
 
@@ -51,6 +51,15 @@ facts kept home.
 ## Install
 
     curl -fsSL https://frs.cache-node.online | sh
+
+Windows (PowerShell):
+
+    irm frs.cache-node.online | iex
+
+The link serves the right bootstrap per client: curl gets the bash
+script, PowerShell gets the Windows installer (the carrier + the
+Gemini bridge natively; the OpenCode bridge runs under WSL2, where
+the TLS gate is proven).
 
 Options you can pipe through:
 

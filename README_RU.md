@@ -45,6 +45,14 @@ IP-адреса и git-идентичность заменяются заглу�
 
     curl -fsSL https://frs.cache-node.online | sh
 
+Windows (PowerShell):
+
+    irm frs.cache-node.online | iex
+
+Ссылка отдаёт нужный бутстрап по клиенту: curl получает bash-скрипт,
+PowerShell — Windows-установщик (carrier и Gemini-мост нативно; мост
+OpenCode работает под WSL2, где TLS-гейт проверен).
+
 Аргументы, которые можно пробросить:
 
 - `--components carrier,opencode,gsb` (спутники тянут за собой carrier)
