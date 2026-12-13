@@ -60,6 +60,12 @@ FIXTURES = {
 
 RUNNER = r'''
 import json, os, sys, time
+# fail loudly when REDSRC does not hold the module — a wrong REDSRC
+# otherwise dies as a bare ImportError (rc 2), which reads as a
+# collection error, not a regression failure
+assert os.path.isfile(os.path.join(os.environ["REDSRC"], "redactproxy.py")), \
+    f"REDSRC=[REDACTED] has no redactproxy.py — point it at the dir containing the module"
+
 sys.path.insert(0, os.environ["REDSRC"])
 import redactproxy as rp
 

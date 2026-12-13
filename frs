@@ -281,7 +281,11 @@ RestartSec=5
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload >/dev/null 2>&1 || true
-  systemctl --user enable --now redact-proxy >/dev/null 2>&1 || true
+  # activate: restart (not just enable --now) so an update takes effect
+  # immediately — with the carrier's graceful drain, an in-flight request
+  # finishes on the old process before the new one binds
+  systemctl --user enable redact-proxy >/dev/null 2>&1 || true
+  systemctl --user restart redact-proxy >/dev/null 2>&1 || true
   sleep 3
   if curl -sf "http://127.0.0.1:${PORT_CARRIER}/__health" >/dev/null 2>&1; then
     ok "carrier healthy on :${PORT_CARRIER}"
