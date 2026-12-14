@@ -1120,8 +1120,6 @@ class Handler(BaseHTTPRequestHandler):
             mid, route, um = queue[idx]
             idx += 1
             attempt += 1
-            import sys as _s
-            print("DBG lane route=%r mid=%r um=%r" % (route, mid, um), file=_s.stderr)
             if attempt > 1 and (not _lane_up(route) or time.monotonic() > deadline):
                 audit(f"{route}{rest}", {"skipped": "dead_lane_or_deadline"},
                       0, 0, b"", attempt, model=mid)
@@ -1166,18 +1164,27 @@ class Handler(BaseHTTPRequestHandler):
                 last_status, last_err = e.code, str(e)
                 continue  # fail over
             except Exception as e:
-                import sys as _s, traceback as _tb
-                print("DBG exc route=%r: %s" % (route, _tb.format_exc()[-300:]), file=_s.stderr)
                 audit(route + rest, hits, len(b2), 502, b2, attempt, model=mid)
                 last_status, last_err = 502, str(e)
                 if mid:
                     HEALTH[route] = (False, time.monotonic())
                 continue  # fail over on network errors
         else:
-            msg = json.dumps({"error": {"message":
-                    f"redactproxy: all {len(chain)} failover lanes exhausted "
-                    f"(last: {last_status} {last_err})",
-                    "type": "redactproxy_upstream_error"}}).encode()
+            if FAILOVER_MODE == "same_model_only" and primary_mid:
+                # same-model-only: every provider hosting this model is in a
+                # flap window. The actionable answer is a model/provider
+                # change by hand, not a silent hop to a different model.
+                msg = json.dumps({"error": {"message":
+                        f"redactproxy: '{primary_mid}' is unavailable on all "
+                        f"its providers right now (last: {last_status} "
+                        f"{last_err}). Pick a different model from /v1/models "
+                        f"or retry in a few minutes.",
+                        "type": "redactproxy_upstream_error"}}).encode()
+            else:
+                msg = json.dumps({"error": {"message":
+                        f"redactproxy: all {len(chain)} failover lanes exhausted "
+                        f"(last: {last_status} {last_err})",
+                        "type": "redactproxy_upstream_error"}}).encode()
             self._relay(502, msg, {"Content-Type": "application/json"})
             audit(route_name + rest, hits, len(body), 502, body, model=mid)
 

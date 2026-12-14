@@ -11,6 +11,7 @@ ExecStart=/usr/bin/python3 %h/.redact-proxy/redactproxy.py
 # never truncates a live answer
 TimeoutStopSec=320
 Environment=REDACT_UPSTREAM=https://freeinference.org
+Environment=REDACT_FAILOVER_MODE=same_model_only
 Environment=REDACT_LISTEN=127.0.0.1:8130
 Restart=on-failure
 RestartSec=3
