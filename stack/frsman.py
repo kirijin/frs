@@ -303,7 +303,7 @@ def cmd_check_notify():
              "gsb": "the Gemini bridge"}
     lines = ["* %s: %s" % (names[c], res[c]["detail"]) for c in new]
     marker = os.path.join(CONF, "update-available.json")
-    one = "; ".join(l[2:] for l in lines).replace('"', "'")
+    one = "; ".join(l[2:] for l in lines).replace("\\", "").replace('"', "'")
     body = ("\n".join(lines) + "\n\nTo install: run frsman update in the stack folder.")
     try:
         r = subprocess.run(["osascript", "-e",
@@ -369,13 +369,17 @@ def run_gates(root):
 
 def fetch_stage(ref):
     """Fetch the origin tarball and stage it flat. Returns the stage dir."""
-    import tarfile, tempfile
+    import tarfile, tempfile, re
+    repo = state_get("repo")
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        print("stamped repo looks invalid (%r) - refusing to fetch" % repo[:40])
+        return None
     stage = tempfile.mkdtemp(prefix="frs-stage-")
     tarball = os.path.join(stage, "..", "frs-stack.tar.gz")
-    url = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (state_get("repo"), ref)
+    url = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (repo, ref)
     st, body = http(url, timeout=120)
     if st != 200:
-        url = "https://codeload.github.com/%s/tar.gz/refs/tags/%s" % (state_get("repo"), ref)
+        url = "https://codeload.github.com/%s/tar.gz/refs/tags/%s" % (repo, ref)
         st, body = http(url, timeout=120)
     if st != 200:
         print("stack fetch failed (%s)" % st)
@@ -384,7 +388,10 @@ def fetch_stage(ref):
     with open(tf, "wb") as f:
         f.write(body)
     with tarfile.open(tf, "r:gz") as t:
-        t.extractall(stage)
+        try:
+            t.extractall(stage, filter="data")
+        except TypeError:   # python < 3.12 without the filter param
+            t.extractall(stage)
     # the tree has one top-level dir - flatten
     entries = [e for e in os.listdir(stage) if os.path.isdir(os.path.join(stage, e))]
     if len(entries) == 1 and not os.path.isfile(os.path.join(stage, "frs")):

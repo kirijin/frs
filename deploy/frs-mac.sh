@@ -102,11 +102,12 @@ TARBALL="$(mktemp -t frs-stack).tar.gz"
 dl=0
 for rp in "refs/heads/$REF" "$REF" "refs/tags/$REF"; do
   if curl -fsSL --max-time 300 "https://codeload.github.com/$REPO/tar.gz/$rp" -o "$TARBALL" 2>/dev/null; then
-    if [ "$(wc -c < "$TARBALL")" -gt 1000 ]; then dl=1; break; fi
+    if [ "$(wc -c < "$TARBALL")" -gt 10240 ]; then dl=1; break; fi
   fi
 done
 [ "$dl" = "1" ] || die "stack fetch failed from $REPO@$REF (branch and tag both failed)"
 STAGE="$(mktemp -d frs-stage.XXXXXX)"
+trap 'rm -rf "$STAGE"' EXIT
 tar -xzf "$TARBALL" -C "$STAGE" --strip-components=1 || die "tar extract failed"
 rm -f "$TARBALL"
 ok "stack fetched ($REF)"

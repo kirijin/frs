@@ -26,6 +26,15 @@ curl -fsSL --retry 3 "https://codeload.github.com/${REPO}/tar.gz/refs/heads/${RE
 TGZ_SIZE="$(wc -c < "$tmpd/src.tgz" | tr -d ' ')"
 [ "${TGZ_SIZE:-0}" -gt 10240 ] || { echo "fetched tarball too small (${TGZ_SIZE}B) — invalid download" >&2; rm -rf "$tmpd"; exit 1; }
 tar -xzf "$tmpd/src.tgz" -C "$tmpd"
+# macOS: same link, different installer - frs-mac.sh (launchd, no systemd)
+if [ "$(uname -s)" = "Darwin" ]; then
+  mac=""
+  for f in "$tmpd"/*/deploy/frs-mac.sh; do
+    [ -s "$f" ] && { mac="$f"; break; }
+  done
+  [ -n "$mac" ] || { echo "frs-mac.sh not found in fetched tree (wrong ref?)" >&2; exit 1; }
+  exec bash "$mac"
+fi
 # no args -> frs opens the interactive MENU; any args passthrough
 # (install --components ..., status, info, ...)
 found=""
