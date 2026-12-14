@@ -1098,9 +1098,18 @@ print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
 
 cmd_uninstall() {
   # Total uninstall: removes everything frs installed and nothing else.
-  # No arguments - decisions at uninstall time are a trust-model leak.
+  # No arguments except --dry-run: decisions at uninstall time are a
+  # trust-model leak. --dry-run is HONORED (it prints the plan and
+  # touches nothing) - a dry-run flag that executes for real is how an
+  # agent wiped this box by accident once.
   # The user's lane keys (registered by the user, living in frs's own
   # env file) are backed up outside the purged tree first.
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) DRY_RUN=1; shift ;;
+      *) die "uninstall [--dry-run] - it always removes everything" ;;
+    esac
+  done
   local AGPY=""
   [ -f "$CARRIER_DIR/agents.py" ] && AGPY="$CARRIER_DIR/agents.py"
   [ -n "$AGPY" ] || AGPY="$HOME/src/frs/stack/agents.py"
