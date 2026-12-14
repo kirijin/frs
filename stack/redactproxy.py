@@ -693,6 +693,44 @@ def discovery_loop():
                         for k, v in norm.items():
                             if entry.get(k) != v:
                                 entry[k] = v
+                # NIM listing keeps serving retired models that 404 on chat:
+                # probe every listed id post-merge, drop the unreachable from
+                # the roster and the ledger (raw_ids = the full listing set).
+                if route == "nim" and raw_ids:
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    def _nim_probe(mid2):
+                        body2 = json.dumps({"model": mid2,
+                                            "messages": [{"role": "user", "content": "ping"}],
+                                            "max_tokens": 1})
+                        req2 = urllib.request.Request(
+                            ROUTES[route].rstrip("/") + "/v1/chat/completions",
+                            data=body2.encode(),
+                            headers={"Authorization": "Bearer " + ROUTE_KEYS.get(route, ""),
+                                     "Content-Type": "application/json",
+                                     "User-Agent": "redactproxy-discovery/1.0"})
+                        try:
+                            with urllib.request.urlopen(req2, timeout=75) as r2:
+                                return mid2, r2.status
+                        except urllib.error.HTTPError as e2:
+                            return mid2, e2.code
+                        except Exception:
+                            return mid2, 0
+
+                    with ThreadPoolExecutor(max_workers=7) as ex:
+                        probes = dict(ex.map(_nim_probe, sorted(raw_ids)))
+                    reachable = {m for m, c in probes.items() if c == 200}
+                    for gone_mid in raw_ids - reachable:
+                        DISCOVERED.pop(gone_mid, None)
+                        CATALOG_MODELS.pop(gone_mid, None)
+                        try:
+                            disk2 = json.load(open(DISCOVER_PATH, encoding="utf-8"))
+                            if gone_mid in disk2:
+                                del disk2[gone_mid]
+                                with open(DISCOVER_PATH, "w", encoding="utf-8") as f2:
+                                    json.dump(disk2, f2, indent=1)
+                        except Exception:
+                            pass
                 if seen:
                     save_discovered()
                 # auto-prune runs on EVERY successful listing, filtered or not:
@@ -952,9 +990,18 @@ def _outbound_headers(client_headers, route, mid):
         if lk == "cookie" or lk.startswith("x-forwarded-") \
                 or lk in ("forwarded", "x-real-ip"):
             continue
-        if lk == "authorization" and mid and ROUTE_KEYS.get(route, ""):
-            v = "Bearer " + ROUTE_KEYS[route]
-        out.append((k, v))
+        if lk == "authorization":
+            # the lane key wins whenever configured - an auth-less local client
+            # must still reach keyed upstreams (the NIM 401 lesson). ROUTE_KEYS
+            # is keyed by lane name ('nim'), the route arrives as '/nim'.
+            if mid and ROUTE_KEYS.get(route.lstrip("/"), ""):
+                v = "Bearer " + ROUTE_KEYS[route.lstrip("/")]
+            out.append((k, v))
+            continue
+        out.append((k, v))   # every other header passes through
+    if mid and ROUTE_KEYS.get(route.lstrip("/"), ""):
+        if not any(k.lower() == "authorization" for k, _ in out):
+            out.append(("Authorization", "Bearer " + ROUTE_KEYS[route.lstrip("/")]))
     return out
 
 
@@ -1046,6 +1093,8 @@ class Handler(BaseHTTPRequestHandler):
             mid, route, um = queue[idx]
             idx += 1
             attempt += 1
+            import sys as _s
+            print("DBG lane route=%r mid=%r um=%r" % (route, mid, um), file=_s.stderr)
             if attempt > 1 and (not _lane_up(route) or time.monotonic() > deadline):
                 audit(f"{route}{rest}", {"skipped": "dead_lane_or_deadline"},
                       0, 0, b"", attempt, model=mid)
@@ -1090,6 +1139,8 @@ class Handler(BaseHTTPRequestHandler):
                 last_status, last_err = e.code, str(e)
                 continue  # fail over
             except Exception as e:
+                import sys as _s, traceback as _tb
+                print("DBG exc route=%r: %s" % (route, _tb.format_exc()[-300:]), file=_s.stderr)
                 audit(route + rest, hits, len(b2), 502, b2, attempt, model=mid)
                 last_status, last_err = 502, str(e)
                 if mid:
