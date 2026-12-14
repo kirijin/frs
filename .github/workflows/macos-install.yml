@@ -48,6 +48,23 @@ jobs:
             echo "refused" > "$HOME/.redact-proxy/logs/tls-gate-verdict.txt"
           fi
 
+      - name: Drift-forced notification on screen (closes the visual [U])
+        run: |
+          UID_N="$(id -u)"
+          launchctl kickstart -k "gui/$UID_N/frs.version-check" && echo "notifier kicked"
+          sleep 3
+          screencapture -x "$RUNNER_TEMP/screen-toast.png" || echo "screencapture failed (TCC)"
+          ls -la "$RUNNER_TEMP"/screen-toast.png 2>/dev/null || true
+
+      - name: Upload screen artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-screen
+          path: |
+            ${{ runner.temp }}/screen-toast.png
+          if-no-files-found: ignore
+
       - name: Notifier timer (frs.version-check every 6h)
         run: |
           UID_N="$(id -u)"
@@ -55,6 +72,15 @@ jobs:
           PY="$HOME/.redact-proxy/venv/bin/python"
           "$PY" "$HOME/.redact-proxy/frsman.py" check-notify
           echo "check-notify exit: $? (marker fallback is valid on headless runners)"
+
+      - name: Update flow (drift-forced - the state rolls back a tag, update catches up)
+        run: |
+          PY="$HOME/.redact-proxy/venv/bin/python"
+          python3 -c "import json,os;p=os.path.expanduser('~/.config/frs/state.json');s=json.load(open(p));s['ref']='v1.0.0';json.dump(s,open(p,'w'))"
+          "$PY" "$HOME/.redact-proxy/frsman.py" check
+          "$PY" "$HOME/.redact-proxy/frsman.py" update
+          "$PY" "$HOME/.redact-proxy/frsman.py" check --json
+          curl -s --max-time 10 http://127.0.0.1:8130/v1/models | python3 -c "import sys,json; print('post-update models:', len(json.load(sys.stdin).get('data', [])))"
 
       - name: Uninstall (launchd bootout + plists removed)
         run: |
