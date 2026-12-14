@@ -63,9 +63,10 @@ the stack never truncates an answer that is still being written.
 
 ## Companion widget
 
-quwi — a quota widget for KDE Plasma, Quickshell, Waybar, GNOME Shell
-and Noctalia — shows the remaining quotas for the providers frs routes
-to, right on your desktop panel. Repo: [NAME]/quwi
+[quwi](https://github.com/[NAME]/quwi) — a quota widget for KDE
+Plasma, Quickshell, Waybar, GNOME Shell and Noctalia — shows the
+remaining quotas for the providers frs routes to, right on your desktop
+panel.
 
     curl -fsSL quwi.cache-node.online | sh
 
