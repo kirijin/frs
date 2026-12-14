@@ -65,10 +65,8 @@ the stack never truncates an answer that is still being written.
 
 quwi — a quota widget for KDE Plasma, Quickshell, Waybar, GNOME Shell
 and Noctalia — shows the remaining quotas for the providers frs routes
-to, right on your desktop panel:
-[NAME]/quwi
-
-Install: curl -fsSL quwi.cache-node.online | sh
+to, right on your desktop panel. Repo:
+[NAME]/quwi · Install: `curl -fsSL quwi.cache-node.online | sh`
 
 ## Commands
 
