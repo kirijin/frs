@@ -31,14 +31,13 @@ try {
     if (-not (Test-Path $shieldPng)) {
         [System.Drawing.SystemIcons]::Shield.ToBitmap().Save($shieldPng, [System.Drawing.Imaging.ImageFormat]::Png)
     }
-    $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastGeneric)
-    $img = $xml.CreateElement('image')
-    $img.SetAttribute('src', $shieldPng)
-    $img.SetAttribute('placement', 'appLogoOverride')
-    $xml.GetElementsByTagName('binding').Item(0).AppendChild($img) | Out-Null
-    $t = $xml.GetElementsByTagName('text')
-    $t.Item(0).AppendChild($xml.CreateTextNode('Free-Redacted Stack')) | Out-Null
-    $t.Item(1).AppendChild($xml.CreateTextNode(($lines -join '; '))) | Out-Null
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+    # the adaptive toast: raw XML (ToastGeneric is not in the PS 5.1 legacy enum),
+    # the shield png via file:/// URI, the body XML-escaped
+    $pngUri = 'file:///' + ($shieldPng -replace '\\', '/')
+    $body = [System.Security.SecurityElement]::Escape(($lines -join '; '))
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><image src="' + $pngUri + '" placement="appLogoOverride"/><text id="1">Free-Redacted Stack</text><text id="2">' + $body + '</text></binding></visual></toast>')
     $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\powershell.exe'
     $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
     [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
