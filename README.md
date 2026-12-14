@@ -73,6 +73,12 @@ tool outputs in your history collapse to a stub (the newest stays
 full) — a measured session went from 115 KB to 6.7 KB. And restarting
 the stack never truncates an answer that is still being written.
 
+One honesty note about "free": the OpenCode free tier and the OVH
+keyless lane work with zero setup — install and go. Every other lane
+wants a key, and those keys are free-tier registrations you make
+yourself with the provider: one env var per lane, no payment anywhere,
+but frs does not ship anyone's credentials.
+
 ## Companion widget
 
 [quwi](https://github.com/[NAME]/quwi) — a quota widget for KDE
