@@ -95,7 +95,7 @@ Quickshell, Waybar, GNOME Shell и Noctalia — показывает остат�
     frs cookie [--manual]        захват gemini-web-сессии
     frs check                    обновляемость: по коммитам (не теги)
     frs update [--force]         установка через гейты с откатом
-    frs uninstall [--purge-keys]
+    frs uninstall                полное удаление: агенты, юниты, каталоги; ключи — в бэкап
     frs agentic                  проба tool-calling
 
 В Windows та же поверхность — `frsman.py` в папке стека (status,

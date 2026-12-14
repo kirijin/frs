@@ -1097,33 +1097,29 @@ print(json.dumps(sorted(old | set('${comps[*]}'.split()))))")"
 }
 
 cmd_uninstall() {
-  need_systemd
-  local keep_keys=1
-  while [ $# -gt 0 ]; do
-    case "$1" in --keep-keys) keep_keys=1; shift;; --purge-keys) keep_keys=0; shift;;
-      *) die "uninstall [--keep-keys|--purge-keys]" ;; esac
-  done
+  # Total uninstall: removes everything frs installed and nothing else.
+  # No arguments - decisions at uninstall time are a trust-model leak.
+  # The user's lane keys (registered by the user, living in frs's own
+  # env file) are backed up outside the purged tree first.
+  local AGPY=""
+  [ -f "$CARRIER_DIR/agents.py" ] && AGPY="$CARRIER_DIR/agents.py"
+  [ -n "$AGPY" ] || AGPY="$HOME/src/frs/stack/agents.py"
   if [ "$DRY_RUN" = "1" ]; then
-    say "  DRY  uninstall: would stop+disable+remove 3 units, rm -rf stack dirs,"
-    say "  DRY  strip frs block from agent .envs; keys $([ "$keep_keys" = 1 ] && echo kept || echo purged)"
+    say "  DRY  uninstall: unregister agents, stop+remove 3 units + notifier,"
+    say "  DRY  back up keys to ~/, purge ~/.redact-proxy ~/.gemini-stealth-bridge"
+    say "  DRY  ~/.local/share/frs ~/.config/frs"
     return
   fi
-  step "uninstall"
-  for svc in redact-proxy opencode-free-bridge gemini-stealth-bridge; do
-    systemctl --user disable --now "$svc" >/dev/null 2>&1 || true
-    rm -f "$UNIT_DIR/$svc.service"
-    ok "$svc stopped+removed"
-  done
-  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  step "uninstall (everything frs installed, nothing else)"
+  if [ -f "$AGPY" ]; then
+    step "agent registration purge"
+    python3 "$AGPY" unregister || warn "agent unregister had failures (see above)"
+  fi
   local stamp; stamp="$(date +%s)"
-  [ -f "$CARRIER_DIR/discovered.json" ] && \
-    cp "$CARRIER_DIR/discovered.json" "$FRS_HOME/backups/discovered.clean-$stamp.json"
-  prune_backups
-  rm -rf "$CARRIER_DIR" "$GSB_DIR" "$BRIDGE_DIR"
-      local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1 || true)"
-      local dst="$HOME/.hermes/.env"
-      if [ -n "$oldest" ] && [ -f "$dst" ]; then
-        python3 - "$dst" "$oldest" <<'PYEOF'
+  local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1 || true)"
+  local dst="$HOME/.hermes/.env"
+  if [ -f "$dst" ] && [ -n "$oldest" ] && [ -f "$oldest" ]; then
+    python3 - "$dst" "$oldest" <<'PYEOF'
 import sys, pathlib
 dst, bak = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 cur = dst.read_text(encoding="utf-8") if dst.exists() else ""
@@ -1138,27 +1134,42 @@ extras = [x for x in noblk if "=" in x and not x.startswith("#")
           and x.split("=", 1)[0].strip() not in base_keys]
 dst.write_text(base.rstrip("\n") + ("\n" + "\n".join(extras) + "\n" if extras else "\n"), encoding="utf-8")
 PYEOF
-        ok "hermes .env restored from the pre-frs backup (+ newer agent keys kept)"
-      else
-        ok "hermes .env left as-is (no frs backup found)"
-      fi
-  if [ "$keep_keys" = "1" ]; then
-    ok "canonical env KEPT: $ENVF (--purge-keys to remove)"
-  else
-    rm -f "$ENVF" "$FRS_HOME/env.sh" "$FRS_HOME/env.fish" && ok "keys purged"
+    ok "hermes .env restored from the pre-frs backup (+ newer agent keys kept)"
   fi
-  ok "uninstall complete (state kept — frs adopt to re-register)"
+  for svc in redact-proxy opencode-free-bridge gemini-stealth-bridge; do
+    systemctl --user disable --now "$svc" >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/$svc.service"
+    ok "$svc stopped+removed"
+  done
+  systemctl --user disable --now frs-version-check.timer >/dev/null 2>&1 || true
+  rm -f "$UNIT_DIR/frs-version-check.timer" "$UNIT_DIR/frs-version-check.service"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  ok "notifier timer removed"
+  if [ -f "$ENVF" ]; then
+    local kb="$HOME/.frs-keys-backup-$stamp"
+    cp "$ENVF" "$kb" && chmod 600 "$kb"
+    ok "lane keys backed up to $kb (values never displayed; delete the file when you no longer want them)"
+  fi
+  rm -rf "$CARRIER_DIR" "$GSB_DIR" "$BRIDGE_DIR" "$FRS_HOME" "$HOME/.config/frs"
+  ok "frs directories purged"
+  ok "uninstall complete - frs is gone"
 }
 
 cmd_reinstall() {
-  step "reinstall (state preserved)"
-  local saved; saved="$(python3 -c "import json;print(','.join(json.load(open('$STATE')).get('agents',[])))" 2>/dev/null || true)"
-  cmd_uninstall --keep-keys
+  # reinstall = a fresh stage, not an uninstall: the total-purging
+  # uninstall would also strip agent registrations the reinstall would
+  # immediately rebuild. Stop the units, then let install restage.
+  step "reinstall (fresh stage, state preserved)"
+  local saved; saved="$(python3 -c "import json;print(\',\'.join(json.load(open(\'$STATE\')).get(\'agents\',[])))" 2>/dev/null || true)"
+  for _svc in redact-proxy opencode-free-bridge gemini-stealth-bridge; do
+    systemctl --user disable --now "$_svc" >/dev/null 2>&1 || true
+  done
   case " $* " in
     *" --agents"*) cmd_install "$@" ;;
     *) if [ -n "$saved" ]; then cmd_install "$@" --agents "$saved"; else cmd_install "$@"; fi ;;
   esac
 }
+
 
 # ------------------------------------------------------- updateability
 UPD_OC_REPO="https://github.com/azrinaldi/opencode-free-bridge.git"
@@ -1512,8 +1523,8 @@ menu() {
           esac
         done ;;
       7) cmd_cookie ;;
-      8) cmd_uninstall --keep-keys ;;
-      9) cmd_agentic --all ;;
+      8) cmd_uninstall ;;
+      8) cmd_uninstall ;;
       11) cmd_reinstall --components carrier,opencode,gsb ;;
       0) exit 0 ;;
     esac

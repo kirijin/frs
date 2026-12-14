@@ -93,7 +93,7 @@ panel.
     frs cookie [--manual]        gemini-web session capture
     frs check                    updateability, decided by commits (never tags)
     frs update [--force]         gated install with rollback
-    frs uninstall [--purge-keys]
+    frs uninstall                total: agents, units, dirs; keys backed up first
     frs agentic                  the tool-calling probe
 
 Windows: the same surface lives in `frsman.py` in the stack folder

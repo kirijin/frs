@@ -88,7 +88,7 @@ frs 所用各服务商的剩余配额。
     frs cookie [--manual]        gemini-web 会话捕获
     frs check                    可更新性：以提交为准（绝不用标签）
     frs update [--force]         门控安装，带回滚
-    frs uninstall [--purge-keys]
+    frs uninstall                完全卸载：代理、单元、目录；密钥先备份
     frs agentic                  工具调用探针
 
 Windows：同一表面位于堆栈文件夹中的 `frsman.py` 位置
