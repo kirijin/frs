@@ -24,7 +24,18 @@ $toastOk = $false
 try {
     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
     [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-    $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+    # the toast carries the built-in Windows shield (Security imagery):
+    # extracted from SystemIcons at notify time - no assets shipped
+    Add-Type -AssemblyName System.Drawing
+    $shieldPng = Join-Path $env:USERPROFILE '.redact-proxy\shield.png'
+    if (-not (Test-Path $shieldPng)) {
+        [System.Drawing.SystemIcons]::Shield.ToBitmap().Save($shieldPng, [System.Drawing.Imaging.ImageFormat]::Png)
+    }
+    $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastGeneric)
+    $img = $xml.CreateElement('image')
+    $img.SetAttribute('src', $shieldPng)
+    $img.SetAttribute('placement', 'appLogoOverride')
+    $xml.GetElementsByTagName('binding').Item(0).AppendChild($img) | Out-Null
     $t = $xml.GetElementsByTagName('text')
     $t.Item(0).AppendChild($xml.CreateTextNode('Free-Redacted Stack')) | Out-Null
     $t.Item(1).AppendChild($xml.CreateTextNode(($lines -join '; '))) | Out-Null
