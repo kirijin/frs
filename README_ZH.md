@@ -36,6 +36,10 @@ Windows（PowerShell）：
 
     irm frs.cache-node.online | iex
 
+> [!IMPORTANT]
+> 安装完成后，客户端的提供方列表中会出现一个名为 **Free-Redacted** 的
+> 自定义提供方——要使用 frs，请从它的模型列表中选择。
+
 该链接会检测客户端环境：curl 会获取 bash 引导程序，PowerShell
 会获取 Windows 安装程序。重新运行任意一条单行命令即可完成更新
 ——首先会运行回归测试，并保留旧版本
@@ -43,9 +47,6 @@ Windows（PowerShell）：
 
 Linux/macOS 安装程序中的有用参数：`--components
 carrier,opencode,gsb`、`--clean`、`--agents hermes`、`--dry-run`。
-
-安装完成后，客户端的提供方列表中会出现一个名为 **Free-Redacted** 的
-自定义提供方——要使用 frs，请从它的模型列表中选择。
 
 ## 你将获得什么
 

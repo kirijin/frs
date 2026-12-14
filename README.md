@@ -36,6 +36,11 @@ Windows (PowerShell):
 
     irm frs.cache-node.online | iex
 
+> [!IMPORTANT]
+> After installation a custom provider named **Free-Redacted** appears in
+> your client's provider list — to make use of frs, pick models from its
+> roster.
+
 The link sniffs the client: curl gets the bash bootstrap, PowerShell
 gets the Windows installer. Re-running either one-liner is the update
 path — regression gates run first and the previous version is kept
@@ -44,9 +49,6 @@ for rollback.
 Useful flags on the Linux/macOS installer: `--components
 carrier,opencode,gsb`, `--clean`, `--agents hermes`, `--dry-run`.
 
-After installation a custom provider named **Free-Redacted** appears in
-your client's provider list — to make use of frs, pick models from its
-roster.
 
 ## What you get
 
