@@ -68,7 +68,10 @@ FreeInference等。模型ID包含其来源信息：
 完整）——某次经过测量的会话从 **115 KB 缩减至 6.7 KB**。而且重启
 堆栈时，绝不会截断仍在写入中的答案。当可用性比模型身份更重要时，
 列表中还有跳转器——`256K-hopper`、`1M-hopper`、`loose-hopper`——
-它们会在所有合适的通道之间跳转。
+它们会在所有合适的通道之间跳转。安装器还会把 Free-Redacted 自动注册
+到检测到的每个编码代理和 GUI——Hermes、OpenCode、Zed、pi、Jan、
+LibreChat 等——带标记、幂等且经过验证；`frs agents scan` 显示完整
+矩阵。
 
 ## 配套小部件
 

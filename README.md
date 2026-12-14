@@ -72,7 +72,10 @@ reduction built for this stack; a measured session went from
 **115 KB to 6.7 KB**. Restarting the stack never truncates an answer
 still being written. When availability matters more than model
 identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
-`loose-hopper` — which hop across every lane that fits.
+`loose-hopper` — which hop across every lane that fits. The installer
+also self-registers Free-Redacted into every coding agent and GUI it
+detects — Hermes, OpenCode, Zed, pi, Jan, LibreChat and more — marked,
+idempotent, and verified; `frs agents scan` shows the full matrix.
 
 ## Companion widget
 

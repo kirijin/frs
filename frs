@@ -1060,6 +1060,14 @@ cmd_install() {
   fi
 
   [ "${#agents[@]}" -gt 0 ] && env_agents "${agents[@]}"
+  # agent self-registration: probe for installed clients, register every
+  # found one (marked blocks + backups + a verify gate). The explicit
+  # --agents list = the keys handoff (the env_agents above); the auto
+  # pass below = the provider registration into every detected client.
+  if [ "$DRY_RUN" != "1" ] && [ -f "$CARRIER_DIR/agents.py" ]; then
+    step "agent registration (auto: every detected client)"
+    python3 "$CARRIER_DIR/agents.py" register || warn "agent registration had failures (see above)"
+  fi
   # union with previously-known components: installing the carrier alone
   # must not erase knowledge of still-running satellites
   state_set '["components"]' "$(python3 -c "
@@ -1405,6 +1413,14 @@ cmd_update() { # apply updates to policy subjects; --force re-stages the carrier
       [ -n "$UPD_GSB_TAG" ] && FRS_GSB_VER="$UPD_GSB_TAG" install_gsb "update" \
         && { state_set '["gsb_ver"]' "\"$UPD_GSB_TAG\""; systemctl --user restart gemini-stealth-bridge >/dev/null 2>&1 || true; updated+=" gsb"; } || failed+=" gsb" ;;
   esac
+  # agent reconcile: the update is exactly when the generated model lists
+  # go stale - refresh every detected client's registration (marked blocks,
+  # backups, verify gate). Runs only after the carrier components succeeded.
+  if [ -z "$failed" ] && [ -f "$CARRIER_DIR/agents.py" ] && \
+      { [ -n "$updated" ] || [ "$force" = 1 ]; }; then
+    step "agent registration reconcile"
+    python3 "$CARRIER_DIR/agents.py" register || warn "agent reconcile had failures (see above)"
+  fi
   local done_txt=""
   case " $updated " in
     *" carrier (forced re-stage) "*) done_txt+="The AI proxy was reinstalled from the latest source and restarted — all checks passed. " ;;
@@ -1522,6 +1538,14 @@ case "$cmd" in
   check) cmd_check "$@" ;;
   update) cmd_update "$@" ;;
   agentic) cmd_agentic "$@" ;;
+  agents)
+    AGPY=""
+    for _c in "$CARRIER_DIR/agents.py" "$HOME/src/frs/stack/agents.py"; do
+      [ -f "$_c" ] && { AGPY="$_c"; break; }
+    done
+    [ -n "$AGPY" ] || die "agents.py not found (installed stack or ~/src/frs/stack)"
+    exec python3 "$AGPY" "$@"
+    ;;
   *) die "unknown command: $cmd (try: frs info)" ;;
 esac
 [ "$FAILURES" -eq 0 ] || exit 1
