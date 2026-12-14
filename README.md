@@ -131,8 +131,11 @@ drifts (a marker file when headless).
 
 > [!WARNING]
 > `curl | sh` runs code from this repo with your user's rights. The
-> fetch is TLS to github.com and the gates run before anything
-> activates — but that is the trust model, stated plainly.
+> fetch is TLS to github.com, installs pin to a **signed tag** whose
+> signature is verified with gpg (the signing key's fingerprint is
+> recorded on first install — later fetches refuse a different key),
+> and the gates run before anything activates — but that is the trust
+> model, stated plainly.
 
 > [!NOTE]
 > The `opencode` bridge runs natively on Linux only — its TLS gate
