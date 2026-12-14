@@ -815,6 +815,7 @@ def union_models_response():
     rows.sort(key=lambda r: (r[0], r[1].lower(), r[2].lower()))
     data = []
     for supp, mid, route, ctx, entry, reported, src in rows:
+        mid = redact_text(mid, {})   # upstream ids are untrusted: an identity string in an id must not reach the client
         label = f"{mid} [{route}]"
         if reported:
             label += f" {_fmt_ctx(reported)}"

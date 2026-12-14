@@ -270,7 +270,7 @@ def _upsert_block(path, block):
             backup = "%s.frs-backup-%d" % (path, int(time.time()))
             shutil.copy2(p, backup)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".frs-tmp")
+        tmp = p.with_suffix(p.suffix + ".frs-%d-tmp" % os.getpid())
         tmp.write_text(new, encoding="utf-8")
         os.replace(tmp, p)          # atomic: a crash mid-write never truncates
         os.chmod(p, 0o600)
@@ -294,7 +294,7 @@ def _json_upsert(path, mutate):
             backup = "%s.frs-backup-%d" % (path, int(time.time()))
             shutil.copy2(p, backup)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".frs-tmp")
+        tmp = p.with_suffix(p.suffix + ".frs-%d-tmp" % os.getpid())
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
                        encoding="utf-8")
         os.replace(tmp, p)          # atomic: a crash mid-write never truncates

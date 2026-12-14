@@ -1005,10 +1005,11 @@ cmd_install() {
   mkdir -p "$HOME/.local/bin"
   rm -f "$HOME/.local/bin/frs"
   local frs_src="$CACHE/src/frs"; [ -f "$frs_src" ] || frs_src="$CACHE/src/frs.sh"
-  install -m 755 "$frs_src" "$HOME/.local/bin/frs" \
-    && ok "CLI staged: ~/.local/bin/frs (use it for all later commands)" \
+  install -m 755 "$frs_src" "$HOME/.local/bin/frs.tmp" \
+    && mv "$HOME/.local/bin/frs.tmp" "$HOME/.local/bin/frs" \
+    && mv "$HOME/.local/bin/frs.tmp" "$HOME/.local/bin/frs" \
+    && ok "CLI staged: ~/.local/bin/frs (use it for all stack management)" \
     || warn "could not stage ~/.local/bin/frs"
-  # mark-dawn lesson: new LOGIN shells may not have ~/.local/bin on PATH
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) : ;;
     *)
