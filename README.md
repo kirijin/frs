@@ -75,7 +75,10 @@ or a conservative floor), and an optional tool-calling score. Large
 tool outputs in your history collapse to a stub (the newest stays
 full) — our own take on the RTK-style token reduction, rebuilt for
 this stack; a measured session went from **115 KB to 6.7 KB**. And restarting
-the stack never truncates an answer that is still being written.
+the stack never truncates an answer that is still being written. When
+availability matters more than model identity, the roster also carries
+hopper pseudo-models — `256K-hopper`, `1M-hopper`, `loose-hopper` —
+that hop across every lane that fits.
 
 ## Companion widget
 

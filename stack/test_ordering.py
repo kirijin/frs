@@ -78,9 +78,12 @@ with tempfile.TemporaryDirectory() as td:
     order, ctx_field = out["order"], out["ctx_field"]
 
 expected = [
+    "1M-hopper [hop]",                  # hopper pseudo-models sort with the ids
+    "256K-hopper [hop]",
     "aaa-model [zeta]",                 # id sort wins over route grouping
     "alpha-model [alpha] 131K",
     "Beta-model [alpha] 1M",
+    "loose-hopper [hop]",
     "nolimits-model [zeta]",            # no reported ctx -> suffix absent
     "zeta-model [zeta] 262K",           # discovery-reported -> short form
     "whisper-small [alpha]",            # supplementary -> last, no reported ctx
