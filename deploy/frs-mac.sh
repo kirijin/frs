@@ -314,11 +314,123 @@ launchctl bootout "gui/$UID_N/frs.version-check" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$UID_N" "$NOTIFY_PLIST" || die "launchctl bootstrap failed (frs.version-check)"
 ok "updateability notifier scheduled (frs.version-check, every 6h)"
 
-# ---- 11. smoke
-step "11. smoke"
+# ---- 11. opencode-free-bridge (native on darwin; the TLS gate decides)
+step "11. opencode-free-bridge (:20129)"
+if [ "${SKIP_OPENCODE:-0}" = "1" ]; then
+  warn "SKIP_OPENCODE=1 - the opencode bridge skipped"
+elif ! command -v git >/dev/null 2>&1; then
+  warn "git missing (xcode-select --install provides it) - the opencode bridge skipped"
+else
+  BRIDGE_DIR="$HOME/.opencode-free-bridge"
+  export PATH="$HOME/.bun/bin:$PATH"
+  if ! command -v bun >/dev/null 2>&1; then
+    curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1 \
+      && ok "bun installed" || warn "bun install failed - install Bun >= 1.4 manually and re-run"
+  fi
+  if command -v bun >/dev/null 2>&1; then
+    ok "bun: $(bun --version 2>/dev/null)"
+    if [ ! -d "$BRIDGE_DIR/.git" ]; then
+      git clone --depth 50 https://github.com/azrinaldi/opencode-free-bridge.git "$BRIDGE_DIR" 2>/dev/null \
+        && ok "upstream cloned" || warn "clone failed - the opencode bridge skipped"
+    else
+      ok "bridge dir exists"
+    fi
+    if [ -d "$BRIDGE_DIR/.git" ]; then
+      BASE="$(grep -m1 -oE 'at .[0-9a-f]{40}' "$STAGE/stack/opencode-bridge-overlay/MANIFEST.md" | grep -oE '[0-9a-f]{40}')"
+      if [ -n "$BASE" ] && git -C "$BRIDGE_DIR" fetch --depth 1 origin "$BASE" >/dev/null 2>&1 \
+         && git -C "$BRIDGE_DIR" checkout -q "$BASE" 2>/dev/null; then
+        ok "pinned to verified base ${BASE:0:8}"
+      else
+        warn "could not pin the verified base - proceeding on HEAD; gates decide"
+      fi
+      cp "$STAGE/stack/opencode-bridge-overlay/server.js" "$BRIDGE_DIR/server.js" \
+        && cp "$STAGE/stack/opencode-bridge-overlay/identity.js" "$BRIDGE_DIR/identity.js" \
+        && cp "$STAGE/stack/opencode-bridge-overlay/test/models-context.test.js" "$BRIDGE_DIR/test/" 2>/dev/null
+      for f in egress-proxy.js gate-drill.js panel.js proxy.js transport-fingerprint.js tunnel-doctor.sh; do
+        cp "$STAGE/stack/opencode-bridge-overlay/$f" "$BRIDGE_DIR/$f"
+      done
+      ok "overlay applied (gate fixes + declared-ctx exposure)"
+      gates_ok=1
+      if ( cd "$BRIDGE_DIR" && timeout 300 bun test test/*.test.js >/dev/null 2>&1 ); then
+        ok "bun test passed"
+      else
+        warn "bun test failed - the overlay must not ship"
+        gates_ok=0
+      fi
+      fp_ok=0
+      if ( cd "$BRIDGE_DIR" && timeout 60 bun transport-fingerprint.js --check >/dev/null 2>&1 ); then
+        fp_ok=1
+        ok "TLS fingerprint matches the OpenCode CLI baseline"
+      else
+        warn "TLS FINGERPRINT GATE FAILED on darwin - the opencode bridge is REFUSED (the lane stays absent); record the measurement in deploy/PLATFORMS.md"
+        gates_ok=0
+      fi
+      if ( cd "$BRIDGE_DIR" && timeout 300 bun gate-drill.js >/dev/null 2>&1 ); then
+        ok "gate-drill passed"
+      else
+        warn "gate-drill failed or skipped (needs live network)"
+      fi
+      if [ "$gates_ok" = "1" ]; then
+        BUNBIN="$(command -v bun)"
+        OC_PLIST="$ROOT/frs.opencode.plist"
+        cat > "$OC_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>frs.opencode</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$BUNBIN</string>
+    <string>$BRIDGE_DIR/server.js</string>
+  </array>
+  <key>WorkingDirectory</key><string>$BRIDGE_DIR</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AUTO_UPDATE</key><string>0</string>
+    <key>PATH</key><string>/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key><false/>
+  </dict>
+  <key>StandardOutPath</key><string>$ROOT/logs/opencode.log</string>
+  <key>StandardErrorPath</key><string>$ROOT/logs/opencode.err.log</string>
+</dict>
+</plist>
+PLIST
+        plutil -lint "$OC_PLIST" >/dev/null || die "opencode plist invalid (plutil lint)"
+        launchctl bootout "gui/$UID_N/frs.opencode" >/dev/null 2>&1 || true
+        launchctl bootstrap "gui/$UID_N" "$OC_PLIST" || die "launchctl bootstrap failed (frs.opencode)"
+        oc=0
+        for i in $(seq 1 12); do
+          sleep 5
+          ocn="$(curl -s --max-time 5 http://127.0.0.1:20129/v1/models | "$VPY" -c 'import sys,json
+try: print(len(json.load(sys.stdin).get("data",[])))
+except Exception: print(0)' 2>/dev/null)" || ocn=0
+          if [ "${ocn:-0}" -gt 0 ] 2>/dev/null; then oc=1; break; fi
+        done
+        if [ "$oc" = "1" ]; then
+          ok "bridge serves $ocn free models on :20129"
+        else
+          warn "bridge /v1/models empty - see $ROOT/logs/opencode.err.log"
+        fi
+      else
+        warn "the opencode bridge not wired (gates) - the carrier routes everything else"
+      fi
+    fi
+  else
+    warn "bun unavailable - the opencode bridge skipped (install Bun >= 1.4 and re-run)"
+  fi
+fi
+
+# ---- 12. smoke
+step "12. smoke"
 ( cd "$ROOT" && REDACT_DOTENV="$ENVF" SSL_CERT_FILE="$CERT" "$VPY" scripts/smoke.py 2>&1 | tail -6 )
 
 echo ""
 echo "== done. Point any OpenAI client at http://127.0.0.1:8130/v1"
 echo "   gemini-web cookies: $GSBBIN --login (interactive, one time)"
-echo "   services run at login; to restart: launchctl kickstart -k gui/$UID_N/frs.carrier"
+echo "   services run at login; to restart: launchctl kickstart -k gui/$UID_N/frs.carrier
+   the opencode bridge (if wired): launchctl kickstart -k gui/$UID_N/frs.opencode"

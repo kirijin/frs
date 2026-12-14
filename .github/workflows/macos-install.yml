@@ -35,6 +35,17 @@ jobs:
           "$PY" "$HOME/.redact-proxy/frsman.py" status
           "$PY" "$HOME/.redact-proxy/frsman.py" check --json
 
+      - name: opencode bridge (native, TLS-gated - refusal is a valid outcome)
+        run: |
+          UID_N="$(id -u)"
+          if launchctl print "gui/$UID_N/frs.opencode" >/dev/null 2>&1; then
+            echo "opencode label ok (TLS gate passed on darwin)"
+            curl -s --max-time 10 http://127.0.0.1:20129/v1/models | python3 -c "import sys,json; print('bridge models:', len(json.load(sys.stdin).get('data', [])))"
+          else
+            echo "opencode bridge REFUSED by the TLS gate - recording the measurement"
+            echo "refused" > "$HOME/.redact-proxy/logs/tls-gate-verdict.txt"
+          fi
+
       - name: Notifier timer (frs.version-check every 6h)
         run: |
           UID_N="$(id -u)"
