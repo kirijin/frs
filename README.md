@@ -28,7 +28,9 @@ Linux and macOS:
 
 One link, two systems: the script dispatches on `uname -s` — Linux
 gets the systemd stack, macOS gets launchd plists and its own
-installer (no admin rights either way).
+installer (no admin rights either way). Installs pin to the latest
+audited tag, not `main` - a compromised `main` push installs
+nothing; `FRS_REF=main` tracks the development branch.
 
 Windows (PowerShell):
 

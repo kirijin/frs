@@ -28,7 +28,9 @@ Linux 和 macOS：
 
 一个链接，两个系统：脚本按 `uname -s` 分流——Linux
 会获取 systemd 堆栈，macOS 会获取 launchd plist 文件及其专属
-安装程序（无论哪种情况都不需要管理员权限）。
+安装程序（无论哪种情况都不需要管理员权限）。安装固定到最新审核
+过的标签，而非 `main`——被入侵的 `main` 推送不会安装任何东西；
+`FRS_REF=main` 跟踪开发分支。
 
 Windows（PowerShell）：
 
