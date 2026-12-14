@@ -71,6 +71,8 @@ Noctalia — показывает остатки квот поставщиков
 frs, прямо на панели рабочего стола:
 [NAME]/quwi
 
+Установка: curl -fsSL https://quwi.cache-node.online | sh
+
 ## Команды
 
     frs status | health          юниты и интеграции; поканальный smoke

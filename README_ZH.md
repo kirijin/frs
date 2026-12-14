@@ -67,6 +67,8 @@ quwi —— 面向 KDE Plasma、Quickshell、Waybar、GNOME Shell 和 Noctalia
 的配额小部件——直接在桌面面板上显示 frs 所用各服务商的剩余配额：
 [NAME]/quwi
 
+安装：curl -fsSL https://quwi.cache-node.online | sh
+
 ## 命令
 
     frs status | health          单元与集成；按通道冒烟测试

@@ -68,6 +68,8 @@ and Noctalia — shows the remaining quotas for the providers frs routes
 to, right on your desktop panel:
 [NAME]/quwi
 
+Install: curl -fsSL https://quwi.cache-node.online | sh
+
 ## Commands
 
     frs status | health          units and integrations; per-lane smoke suite
