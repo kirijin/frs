@@ -1128,7 +1128,7 @@ cmd_uninstall() {
   local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1 || true)"
   local dst="$HOME/.hermes/.env"
   if [ -f "$dst" ] && [ -n "$oldest" ] && [ -f "$oldest" ]; then
-    python3 - "$dst" "$oldest" <<'PYEOF'
+    python3 - "$dst" "$oldest" "$kb" <<'PYEOF'
 import sys, pathlib
 dst, bak = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 cur = dst.read_text(encoding="utf-8") if dst.exists() else ""
@@ -1139,8 +1139,18 @@ for x in cur.splitlines():
     if x.startswith("# >>> frs"): inblk = True; continue
     if x.startswith("# <<< frs"): inblk = False; continue
     if not inblk: noblk.append(x)
+# frs lane keys must NOT ride back as "newer agent keys": anything whose
+# name appears in the keys backup (taken this run, before the purge) is
+# frs-owned and dies here. Only the agent's own newer keys are kept.
+import sys as _s
+kbb = _s.argv[3] if len(_s.argv) > 3 else ""
+lane_keys = set()
+if kbb and pathlib.Path(kbb).exists():
+    lane_keys = {x.split("=", 1)[0].strip() for x in pathlib.Path(kbb).read_text(encoding="utf-8").splitlines()
+                 if "=" in x and not x.startswith("#")}
 extras = [x for x in noblk if "=" in x and not x.startswith("#")
-          and x.split("=", 1)[0].strip() not in base_keys]
+          and x.split("=", 1)[0].strip() not in base_keys
+          and x.split("=", 1)[0].strip() not in lane_keys]
 dst.write_text(base.rstrip("\n") + ("\n" + "\n".join(extras) + "\n" if extras else "\n"), encoding="utf-8")
 PYEOF
     ok "hermes .env restored from the pre-frs backup (+ newer agent keys kept)"
