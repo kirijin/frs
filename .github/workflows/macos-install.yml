@@ -51,9 +51,13 @@ jobs:
       - name: Drift-forced notification on screen (closes the visual [U])
         run: |
           UID_N="$(id -u)"
-          launchctl kickstart -k "gui/$UID_N/frs.version-check" && echo "notifier kicked"
-          sleep 3
+          # force the drift FIRST (the state rolls back a tag), then kick the
+          # notifier - it fires the toast, then the screenshot catches it
+          python3 -c "import json,os;p=os.path.expanduser('~/.config/frs/state.json');s=json.load(open(p));s['ref']='v1.0.0';json.dump(s,open(p,'w'))"
+          launchctl kickstart -k "gui/$UID_N/frs.version-check"
+          sleep 5
           screencapture -x "$RUNNER_TEMP/screen-toast.png" || echo "screencapture failed (TCC)"
+          python3 -c "import json,os;p=os.path.expanduser('~/.config/frs/state.json');s=json.load(open(p));s['ref']='v1.1.0';json.dump(s,open(p,'w'))"
           ls -la "$RUNNER_TEMP"/screen-toast.png 2>/dev/null || true
 
       - name: Upload screen artifact
