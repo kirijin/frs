@@ -19,7 +19,7 @@ jobs:
           /bin/bash -n deploy/frs-mac.sh
           echo "bash: $(/bin/bash --version | head -1)"
 
-      - name: Install (carrier + gsb) - FRS_REF=main: CI tests the dev branch
+      - name: Install (carrier + gsb) with FRS_REF=main (CI tests the dev branch)
         env:
           FRS_REF: main
         run: bash deploy/frs-mac.sh
