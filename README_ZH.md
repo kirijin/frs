@@ -61,6 +61,12 @@ FreeInference等。模型ID包含其来源信息：
 完整）——某次经过测量的会话从 115 KB 缩减至 6.7 KB。而且重启
 堆栈时，绝不会截断仍在写入中的答案。
 
+## 配套小部件
+
+quwi —— 面向 KDE Plasma、Quickshell、Waybar、GNOME Shell 和 Noctalia
+的配额小部件——直接在桌面面板上显示 frs 所用各服务商的剩余配额：
+[NAME]/quwi
+
 ## 命令
 
     frs status | health          单元与集成；按通道冒烟测试

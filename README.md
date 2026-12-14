@@ -61,6 +61,13 @@ tool outputs in your history collapse to a stub (the newest stays
 full) — a measured session went from 115 KB to 6.7 KB. And restarting
 the stack never truncates an answer that is still being written.
 
+## Companion widget
+
+quwi — a quota widget for KDE Plasma, Quickshell, Waybar, GNOME Shell
+and Noctalia — shows the remaining quotas for the providers frs routes
+to, right on your desktop panel:
+[NAME]/quwi
+
 ## Commands
 
     frs status | health          units and integrations; per-lane smoke suite
