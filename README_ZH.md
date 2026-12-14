@@ -44,6 +44,9 @@ Windows（PowerShell）：
 Linux/macOS 安装程序中的有用参数：`--components
 carrier,opencode,gsb`、`--clean`、`--agents hermes`、`--dry-run`。
 
+安装完成后，客户端的提供方列表中会出现一个名为 **Free-Redacted** 的
+自定义提供方——要使用 frs，请从它的模型列表中选择。
+
 ## 你将获得什么
 
     Hermes/任意 OpenAI 客户端 ─▶ redact-proxy :8130   按模型 ID 清洗并路由

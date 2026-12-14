@@ -47,6 +47,10 @@ Windows-установщик. Повторный запуск любого од�
 Полезные флаги установщика Linux/macOS: `--components
 carrier,opencode,gsb`, `--clean`, `--agents hermes`, `--dry-run`.
 
+После установки в списке провайдеров клиента появляется кастомный
+провайдер **Free-Redacted** — чтобы пользоваться frs, выбирайте модели
+из его ростера.
+
 ## Что вы получаете
 
     Hermes/any OpenAI client ─▶ redact-proxy :8130   scrub + route by model id

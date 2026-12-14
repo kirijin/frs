@@ -44,6 +44,10 @@ for rollback.
 Useful flags on the Linux/macOS installer: `--components
 carrier,opencode,gsb`, `--clean`, `--agents hermes`, `--dry-run`.
 
+After installation a custom provider named **Free-Redacted** appears in
+your client's provider list — to make use of frs, pick models from its
+roster.
+
 ## What you get
 
     Hermes/any OpenAI client ─▶ redact-proxy :8130   scrub + route by model id
