@@ -168,6 +168,30 @@ def api_json(url):
         return None
 
 
+def _semver_key(tag):
+    """vX.Y.Z -> (X, Y, Z); None for anything unparseable."""
+    import re
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", tag.strip())
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def latest_release_tag():
+    """The newest vX.Y.Z tag on the origin repo, semver-sorted. None = unknown."""
+    import re
+    repo = state_get("repo")
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        return None
+    st, body = http("https://api.github.com/repos/%s/tags?per_page=100" % repo, timeout=30)
+    if st != 200:
+        return None
+    try:
+        names = [t.get("name", "") for t in json.loads(body)]
+    except Exception:
+        return None
+    pairs = sorted((_semver_key(n), n) for n in names if _semver_key(n))
+    return pairs[-1][1] if pairs else None
+
+
 def upd_newness():
     """Per-component newness: origin commit vs the installed stamp."""
     s = state_read()
@@ -180,7 +204,21 @@ def upd_newness():
     res = {"carrier": _entry(None, "no repo stamped - run the installer"),
            "opencode": _entry(None, "managed via WSL2 - check inside the distro"),
            "gsb": _entry(None, "no release stamp - treated as current")}
-    if repo:
+    if repo and ref.startswith("v"):
+        # tag-pinned install: the anchor is ruleset-immovable, so the head
+        # probe is meaningless - compare against the newest release tag
+        latest = latest_release_tag()
+        if not latest:
+            res["carrier"] = _entry(None, "could not list origin tags - will retry")
+        else:
+            ki, kl = _semver_key(ref), _semver_key(latest)
+            if ki is None or kl is None:
+                res["carrier"] = _entry(None, "unparseable release tags (%s vs %s) - will retry" % (ref, latest))
+            elif kl > ki:
+                res["carrier"] = _entry(True, "installed %s -> release %s" % (ref, latest))
+            else:
+                res["carrier"] = _entry(False, "current")
+    elif repo:
         j, cerr = api_json("https://api.github.com/repos/%s/commits/%s" % (repo, ref))
         if j and j.get("sha"):
             if not stamp:
@@ -413,6 +451,11 @@ def cmd_update(args):
         return 0
     s = state_read()
     ref = (s.get("ref") or "main").strip('"')
+    if ref.startswith("v"):
+        latest = latest_release_tag()
+        if latest and latest != ref:
+            ref = latest
+            print("update target: origin release %s" % ref)
     stage = fetch_stage(ref)
     if not stage:
         return 1
@@ -438,6 +481,7 @@ def cmd_update(args):
     else:
         print("files swapped - restart the carrier to activate (systemctl --user restart redact-proxy)")
     state_set('["resolved_commit"]', '"%s"' % state_get("fetched_commit", ""))
+    state_set('["ref"]', '"%s"' % ref)
     print("The AI proxy was updated - all gates passed. In-flight requests are NOT drained on Windows: a swap interrupts them (schedule at logon or when idle).")
     return 0
 

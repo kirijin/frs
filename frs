@@ -1176,7 +1176,7 @@ upd_policy() { # upd_policy carrier -> auto|notify (default file written once)
 }
 
 upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
-  UPD_CARRIER_NEW=0; UPD_OC_NEW=0; UPD_GSB_NEW=0; UPD_GSB_TAG=""; UPD_CARRIER_DETAIL=""; UPD_OC_DETAIL=""; UPD_GSB_DETAIL=""
+  UPD_CARRIER_NEW=0; UPD_OC_NEW=0; UPD_GSB_NEW=0; UPD_GSB_TAG=""; UPD_CARRIER_DETAIL=""; UPD_OC_DETAIL=""; UPD_LATEST_TAG=""; UPD_GSB_DETAIL=""
   local ref repo stamp upstream behind="" upstream_kind=""
   ref="$(state_get '["ref"]' 'main' | tr -d '"')"
   repo="${FRS_REPO:-$REPO_DEFAULT}"
@@ -1188,7 +1188,21 @@ upd_newness() { # sets UPD_* vars; pure remote checks, no API quota (ls-remote)
     upstream="$( { timeout 25 git ls-remote "https://github.com/${repo}.git" "refs/tags/${ref}^{}" 2>/dev/null || true; } | awk 'NR==1{print $1}')"
     upstream_kind="tag"
   fi
-  if [ -n "$upstream" ]; then
+  if [ "$upstream_kind" = "tag" ]; then
+    # tag-pinned install: the anchor is ruleset-immovable, so the newest
+    # release tag is the only meaningful comparison
+    local latest
+    latest="$( { timeout 25 git ls-remote --tags "https://github.com/${repo}.git" 'refs/tags/v*' 2>/dev/null || true; } \
+      | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+    if [ -z "$latest" ]; then
+      UPD_CARRIER_DETAIL="could not list origin tags - will retry"
+    elif [ "$latest" != "$ref" ]; then
+      UPD_CARRIER_NEW=1; UPD_CARRIER_DETAIL="installed $ref -> release $latest"
+    else
+      UPD_CARRIER_DETAIL="up to date"
+    fi
+    UPD_LATEST_TAG="$latest"
+  elif [ -n "$upstream" ]; then
     if [ -d "$HOME/src/frs/.git" ] && [ -f "$CARRIER_DIR/redactproxy.py" ]; then
       # precise path: the dev clone is the live code's provenance —
       # direction-aware, so a locally-ahead tree never "updates" downward
@@ -1356,6 +1370,11 @@ cmd_update() { # apply updates to policy subjects; --force re-stages the carrier
   local force=0
   [ "${1:-}" = "--force" ] && force=1
   upd_newness
+  if [ -n "$UPD_LATEST_TAG" ] && [ "$UPD_LATEST_TAG" != "$(state_get '["ref"]' main | tr -d '"')" ]; then
+    REF="$UPD_LATEST_TAG"
+    state_set '["ref"]' "\"$REF\""
+    ok "update target: origin release $REF"
+  fi
   fetch_stack || die "stack fetch failed — cannot update"
   env_init
   # self-update the manager from the fetched tree first (running bash keeps
