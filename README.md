@@ -41,10 +41,16 @@ Windows (PowerShell):
 > your client's provider list — to make use of frs, pick models from its
 > roster.
 
+> [!CAUTION]
+> The `gemini-web` lane is identity-bearing: Google sees every prompt you
+> route through it. Send only what you'd paste into Gemini's web UI.
+
 The link sniffs the client: curl gets the bash bootstrap, PowerShell
-gets the Windows installer. Re-running either one-liner is the update
-path — regression gates run first and the previous version is kept
-for rollback.
+gets the Windows installer.
+
+> [!TIP]
+> Re-running the one-liner is the update path: regression gates run
+> first, and the previous version is kept for rollback.
 
 Useful flags on the Linux/macOS installer: `--components
 carrier,opencode,gsb`, `--clean`, `--agents hermes`, `--dry-run`.
@@ -93,18 +99,20 @@ drifts (a marker file when headless).
 
 ## Warnings
 
-- The `gemini-web` lane is identity-bearing: Google sees every prompt
-  on it. Route only what you would paste into Gemini web.
+> [!WARNING]
+> `curl | sh` runs code from this repo with your user's rights. The
+> fetch is TLS to github.com and the gates run before anything
+> activates — but that is the trust model, stated plainly.
+
+> [!NOTE]
+> The opencode bridge runs natively on Linux only — its TLS gate
+> refuses Windows and macOS (measured), so on those systems the lane
+> stays absent. On VPN/tunnel hosts, opencode.ai must bypass the
+> tunnel or the lane dies.
+
 - Egress decides lane verdicts: a 403/401 on a fresh box is egress
   until proven otherwise. Free lanes change without notice — `frs
   health` is the contract.
-- The opencode lane is keyed to your egress IP: on VPN/tunnel hosts,
-  opencode.ai must bypass the tunnel. The bridge runs natively on
-  Linux only — its TLS gate refuses Windows and macOS (measured), so
-  on those systems the lane stays absent.
-- `curl | sh` runs code from this repo with your user's rights. The
-  fetch is TLS to github.com and the gates run before anything
-  activates — but that is the trust model, stated plainly.
 
 ## Layout
 
