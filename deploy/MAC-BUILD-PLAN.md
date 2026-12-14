@@ -167,10 +167,16 @@ Instead:
 - **x64 spot-check**: the same workflow with `macos-15-large` (Intel)
   or a matrix override once — the gsb amd64 asset + the probe chain
   differ only in the asset selection; one run proves it.
-- **Final: a real Mac** (the user's) for what CI cannot see: the reboot
-  persistence (RunAtLoad after shutdown), the Aqua-session plist load
-  at the login window, the osascript notification actually appearing,
-  and the gemini-web cookie capture against real Chrome.
+- **A real Mac: NOT AVAILABLE** (the owner has no macOS hardware).
+  The CI runner is the only verification vehicle - everything verifiable
+  there is verified. The three GUI-edge items stay honestly [U]:
+  the reboot persistence (RunAtLoad after shutdown - config correct,
+  behavior unobserved), the osascript notification actually appearing
+  on screen (the first-fire permission prompt for the osascript host),
+  and the gemini-web cookie capture against real Chrome. A mac user
+  running the installer exercises them; the docs mark them untested.
+  The cookie capture also requires a Google sign-in, which never
+  belongs in CI.
 
 ## 6. install.sh dispatch (the one-liner serves macOS too)
 
@@ -195,8 +201,8 @@ Instead:
    the third plist).
 5. install.sh Darwin dispatch + the README/README_RU/README_ZH install
    sections.
-6. The real-Mac final pass (the reboot, the notification, the cookie
-   capture) + PLATFORMS.md update.
+6. The real-Mac pass: DROPPED (no hardware). PLATFORMS.md update done;
+   the three GUI-edge items ship as documented [U].
 
 ## 8. The test matrix
 
