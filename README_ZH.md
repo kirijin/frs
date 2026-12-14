@@ -65,7 +65,9 @@ FreeInference等。模型ID包含其来源信息：
 
 quwi —— 面向 KDE Plasma、Quickshell、Waybar、GNOME Shell 和 Noctalia
 的配额小部件——直接在桌面面板上显示 frs 所用各服务商的剩余配额。
-仓库：[NAME]/quwi · 安装：`curl -fsSL quwi.cache-node.online | sh`
+仓库：[NAME]/quwi
+
+    curl -fsSL quwi.cache-node.online | sh
 
 ## 命令
 

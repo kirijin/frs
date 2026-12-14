@@ -68,8 +68,9 @@ FreeInference и другие. Идентификаторы несут пров�
 
 quwi — виджет квот для KDE Plasma, Quickshell, Waybar, GNOME Shell и
 Noctalia — показывает остатки квот поставщиков, чьими линиями пользуется
-frs, прямо на панели рабочего стола. Репозиторий:
-[NAME]/quwi · Установка: `curl -fsSL quwi.cache-node.online | sh`
+frs, прямо на панели рабочего стола. Репозиторий: [NAME]/quwi
+
+    curl -fsSL quwi.cache-node.online | sh
 
 ## Команды
 
