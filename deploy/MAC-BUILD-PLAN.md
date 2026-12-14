@@ -44,7 +44,7 @@ arm64/x64 first-class.
   fail: named failure with the exact remedy (`brew install python@3.13`);
   auto-install via brew only when brew exists AND the install is
   interactive — mirroring the Windows `winget` rule.
-- **opencode-free-bridge: native first, gate decides.** Unlike Windows
+- **opencode-free-bridge: native first, gate decides. [CLOSED 2026-12-14: the gate REFUSED - see PLATFORMS.md]** Unlike Windows
   (upstream declares it unsupported, WSL2 is the only proven path), Bun
   on macOS is a supported platform. The bridge ships natively in the
   installer ONLY if the TLS fingerprint gate passes on darwin

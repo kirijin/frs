@@ -109,3 +109,22 @@ available on this box, hence "theoretical" here.
 - Cookie capture on Windows/macOS Chrome: `--login` only (App-Bound/DBSC);
   the Linux capture-profile trick relies on `--password-store=basic` +
   feature flag, which Windows Chrome does not honor for App-Bound.
+
+## macOS (measured 2026-12-14, GH macos-15 runner, arm64, run 49183145659)
+
+- Installer `deploy/frs-mac.sh` (bash 3.2-compatible): carrier 87 models
+  serving, gsb v0.4.5 darwin_arm64 healthy, launchd plists (RunAtLoad +
+  KeepAlive), the portable gates pass, frsman status/check/update OK,
+  uninstall/reinstall clean.
+- **opencode bridge: REFUSED on darwin.** Bun 1.4.5 (bun.sh, user-local),
+  upstream pinned to the overlay base d34e3429, overlay applied - then
+  `bun test` FAILED and `transport-fingerprint.js --check` FAILED on
+  darwin arm64. The ClientHello baseline captured on Linux does not
+  reproduce on macOS Bun. The gate failed closed: the bridge is not
+  wired, the lane stays absent, the carrier routes everything else.
+  The Windows verdict (WSL2-only) extends to macOS: Linux remains the
+  only proven ClientHello baseline. A containerized bridge (Docker/
+  OrbStack on the mac) is the untested alternative path.
+- frsman: the launchd task layer (launchctl print/kickstart/bootout),
+  the ref-pinned stamp (a non-sha resolved_commit reports honestly,
+  never false-new), the certifi env fallback at import.
