@@ -699,6 +699,22 @@ def discovery_loop():
                 if route == "nim" and raw_ids:
                     from concurrent.futures import ThreadPoolExecutor
 
+                    # verdict cache: 24h TTL. The free-tier request budget is
+                    # finite - re-probing ~20 models every 30 min burns ~1000
+                    # requests/day on reachability alone. Cache turns that
+                    # into: the probes only for the new ids or the expired
+                    # verdicts; the listing change alone no longer costs.
+                    reach_cache = {}
+                    reach_path = DISCOVER_PATH.parent / "nim-reach.json"
+                    try:
+                        with open(reach_path, encoding="utf-8") as f:
+                            raw_cache = json.load(f)
+                        if isinstance(raw_cache, dict):
+                            reach_cache = {k: v for k, v in raw_cache.items()
+                                           if isinstance(v, (int, float))}
+                    except Exception:
+                        reach_cache = {}
+
                     def _nim_probe(mid2):
                         body2 = json.dumps({"model": mid2,
                                             "messages": [{"role": "user", "content": "ping"}],
@@ -717,8 +733,19 @@ def discovery_loop():
                         except Exception:
                             return mid2, 0
 
+                    now_ts = time.time()
+                    to_probe = [m for m in sorted(raw_ids)
+                                if now_ts - reach_cache.get(m, 0) > 86400]
                     with ThreadPoolExecutor(max_workers=7) as ex:
-                        probes = dict(ex.map(_nim_probe, sorted(raw_ids)))
+                        fresh = dict(ex.map(_nim_probe, to_probe))
+                    probes = {m: fresh.get(m, reach_cache.get(m, 0))
+                              for m in raw_ids}
+                    reach_cache.update(fresh)
+                    try:
+                        with open(reach_path, "w", encoding="utf-8") as f:
+                            json.dump(reach_cache, f)
+                    except Exception:
+                        pass  # the cache is best-effort; the probes re-fire
                     reachable = {m for m, c in probes.items() if c == 200}
                     for gone_mid in raw_ids - reachable:
                         DISCOVERED.pop(gone_mid, None)
