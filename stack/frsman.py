@@ -459,23 +459,42 @@ def cmd_update(args):
     stage = fetch_stage(ref)
     if not stage:
         return 1
-    if not run_gates(stage):
+    # flat-stage exactly like the installer does (the repo tree nests under
+    # stack/; the runtime is flat) - the gates and the swap need that layout
+    import shutil
+    flat = tempfile.mkdtemp(prefix="frs-flat-")
+    missing = []
+    for f in ("redactproxy.py", "frsman.py", "test_ordering.py",
+              "test_failover_guard.py", "test_compaction.py", "smoke.py",
+              "agentic-probe.py", "aa-fetch.py"):
+        src = os.path.join(stage, "stack", f)
+        if os.path.isfile(src):
+            shutil.copy(src, os.path.join(flat, f))
+    for f in ("catalog.json", "routes.json", "rules.json"):
+        src = os.path.join(stage, "stack", "templates", f)
+        if os.path.isfile(src):
+            shutil.copy(src, os.path.join(flat, f))
+    if not os.path.isfile(os.path.join(flat, "redactproxy.py")):
+        missing.append("redactproxy.py")
+    if missing:
+        print("fetched tree is missing:", ", ".join(missing))
+        return 1
+    if not run_gates(flat):
         print("gates failed - the previous version stays live")
         return 1
-    # swap: the .new files -> ROOT, the live redactproxy.py -> .prev
+    # swap: the flat files -> ROOT, the live redactproxy.py -> .prev
     prev = os.path.join(ROOT, "redactproxy.py.prev")
     if os.path.isfile(os.path.join(ROOT, "redactproxy.py")):
         os.replace(os.path.join(ROOT, "redactproxy.py"), prev)
-    for f in ("redactproxy.py", "test_ordering.py", "test_failover_guard.py",
+    for f in ("redactproxy.py", "frsman.py", "test_ordering.py", "test_failover_guard.py",
               "test_compaction.py", "smoke.py", "agentic-probe.py", "aa-fetch.py"):
-        src = os.path.join(stage, "stack", f)
+        src = os.path.join(flat, f)
         if os.path.isfile(src):
             os.replace(src, os.path.join(ROOT, f))
     for f in ("catalog.json", "routes.json"):
-        src = os.path.join(stage, "stack", "templates", f)
         dst = os.path.join(ROOT, f)
-        if os.path.isfile(src) and not os.path.isfile(dst):
-            os.replace(src, dst)   # virgin-only: never clobber live configs
+        if os.path.isfile(os.path.join(flat, f)) and not os.path.isfile(dst):
+            os.replace(os.path.join(flat, f), dst)   # virgin-only: never clobber live configs
     if IS_WIN or IS_MAC:
         print(task_cycle("frs-carrier"))
     else:
