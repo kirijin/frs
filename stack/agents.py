@@ -174,10 +174,6 @@ REGISTRY = [
     },
 ]
 
-# the env net: always offered, never a config write
-ENV_EXPORTS = ("export REDACT_API_KEY=\"frs-local\"\n"
-               "export OPENAI_BASE_URL=\"%s\"\n"
-               "export OPENAI_API_KEY=\"frs-local\"\n") % CARRIER
 
 
 # ---------------------------------------------------------------- helpers
