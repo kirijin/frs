@@ -39,7 +39,10 @@ Windows (PowerShell):
 > [!IMPORTANT]
 > After installation a custom provider named **Free-Redacted** appears in
 > your client's provider list — to make use of frs, pick models from its
-> roster.
+> roster. One honesty note about "free": the OpenCode free tier and the
+> OVH keyless lane work with zero setup; every other lane wants a key,
+> and those are free-tier registrations you make yourself — one env var
+> per lane, no payment anywhere, frs ships no credentials.
 
 > [!CAUTION]
 > The `gemini-web` lane is identity-bearing: Google sees every prompt you
@@ -72,12 +75,6 @@ or a conservative floor), and an optional tool-calling score. Large
 tool outputs in your history collapse to a stub (the newest stays
 full) — a measured session went from 115 KB to 6.7 KB. And restarting
 the stack never truncates an answer that is still being written.
-
-One honesty note about "free": the OpenCode free tier and the OVH
-keyless lane work with zero setup — install and go. Every other lane
-wants a key, and those keys are free-tier registrations you make
-yourself with the provider: one env var per lane, no payment anywhere,
-but frs does not ship anyone's credentials.
 
 ## Companion widget
 
