@@ -4,7 +4,7 @@
   <img src="assets/frs.svg" width="160" alt="frs logo">
 </p>
 
-[README in Russian / Русская версия](README_RU.md) | [中文版](README_ZH.md)
+[Русский](README_RU.md) | [中文](README_ZH.md)
 
 I built frs because free AI models are scattered across a dozen
 providers, each wanting its own account, its own key and its own

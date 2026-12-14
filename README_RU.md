@@ -4,7 +4,7 @@
   <img src="assets/frs.svg" width="160" alt="frs logo">
 </p>
 
-[README in English](README.md) | [中文版](README_ZH.md)
+[English](README.md) | [中文](README_ZH.md)
 
 Я собрал frs, потому что бесплатные ИИ-модели разбросаны по десятку
 поставщиков, и каждому нужны свой аккаунт, свой ключ и свой адрес —
@@ -28,7 +28,7 @@ Linux и macOS:
 
     curl -fsSL frs.cache-node.online | sh
 
-Одна ссылка на две системы: скрипт dispatches по `uname -s` — Linux
+Одна ссылка на две системы: скрипт ветвится по `uname -s` — Linux
 получает systemd-стек, macOS — launchd-плисты и собственный
 установщик (права администратора не нужны нигде). Установка крепится
 к последнему проверенному тегу, а не к `main` - скомпрометированный
@@ -92,11 +92,11 @@ health, check --json, update --force, uninstall). В macOS нотификато�
   на этих системах линия отсутствует.
 - `curl | sh` исполняет код из этого репозитория с правами вашего
   пользователя. Загрузка идёт по TLS к github.com, гейты прогоняются
-  до активации чего-либо — но это модель доверия, stated plainly.
+  до активации чего-либо — но это модель доверия — и мы говорим о ней прямо.
 
 ## Состав репозитория
 
-    install.sh   бутстрап: тянет дерево, dispatches Linux/macOS
+    install.sh   бутстрап: тянет дерево и выбирает Linux/macOS
     frs          CLI (Linux)
     stack/       carrier, шаблоны, smoke, гейты, пробы, оверлеи
     deploy/      установщики платформ (frs-win.ps1, frs-mac.sh) + планы
