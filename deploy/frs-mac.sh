@@ -13,7 +13,7 @@
 set -u
 
 REPO="${FRS_REPO:-kirijin/frs}"
-REF="${FRS_REF:-main}"
+REF="${FRS_REF:-v1.1.0}"
 GSBVER="${FRS_GSB_VER:-v0.4.5}"
 ROOT="$HOME/.redact-proxy"
 CONFD="$HOME/.config/frs"
@@ -96,21 +96,28 @@ CERT="$("$VPY" -c 'import certifi;print(certifi.where())' | tail -1 | tr -d '[:s
 export SSL_CERT_FILE="$CERT"
 ok "SSL_CERT_FILE: $CERT"
 
-# ---- 4. fetch the stack
-step "4. fetch the stack (ref $REF)"
-TARBALL="$(mktemp -t frs-stack).tar.gz"
-dl=0
-for rp in "refs/heads/$REF" "$REF" "refs/tags/$REF"; do
-  if curl -fsSL --max-time 300 "https://codeload.github.com/$REPO/tar.gz/$rp" -o "$TARBALL" 2>/dev/null; then
-    if [ "$(wc -c < "$TARBALL")" -gt 10240 ]; then dl=1; break; fi
-  fi
-done
-[ "$dl" = "1" ] || die "stack fetch failed from $REPO@$REF (branch and tag both failed)"
-STAGE="$(mktemp -d frs-stage.XXXXXX)"
-trap 'rm -rf "$STAGE"' EXIT
-tar -xzf "$TARBALL" -C "$STAGE" --strip-components=1 || die "tar extract failed"
-rm -f "$TARBALL"
-ok "stack fetched ($REF)"
+if [ -n "${FRS_TREE:-}" ] && [ -f "$FRS_TREE/deploy/frs-mac.sh" ]; then
+  STAGE="$FRS_TREE"
+  trap 'rm -rf "$STAGE"' EXIT
+  ok "using the bootstrap-fetched tree (one download per install)"
+else
+  # ---- 4. fetch the stack
+  step "4. fetch the stack (ref $REF)"
+  TARBALL="$(mktemp -t frs-stack).tar.gz"
+  dl=0
+  for rp in "refs/heads/$REF" "$REF" "refs/tags/$REF"; do
+    if curl -fsSL --max-time 300 "https://codeload.github.com/$REPO/tar.gz/$rp" -o "$TARBALL" 2>/dev/null; then
+      if [ "$(wc -c < "$TARBALL")" -gt 10240 ]; then dl=1; break; fi
+    fi
+  done
+  [ "$dl" = "1" ] || die "stack fetch failed from $REPO@$REF (branch and tag both failed)"
+  STAGE="$(mktemp -d frs-stage.XXXXXX)"
+  trap 'rm -rf "$STAGE"' EXIT
+  tar -xzf "$TARBALL" -C "$STAGE" --strip-components=1 || die "tar extract failed"
+  rm -f "$TARBALL"
+  ok "stack fetched ($REF)"
+fi
+
 STAMP="$REF"
 STAMP="$(curl -fsSL --max-time 20 "https://api.github.com/repos/$REPO/commits/$REF" 2>/dev/null | "$VPY" -c 'import sys,json
 try: print(json.load(sys.stdin)["sha"])

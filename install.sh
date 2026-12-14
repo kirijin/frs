@@ -17,7 +17,7 @@ command -v bash >/dev/null 2>&1 || {
   exit 1
 }
 REPO="${FRS_REPO:-kirijin/frs}"
-REF="${FRS_REF:-main}"
+REF="${FRS_REF:-v1.1.0}"
 tmpd="$(mktemp -d)"
 trap 'rm -rf "$tmpd"' EXIT HUP INT TERM
 # a ref may be a branch (refs/heads/) or a tag (refs/tags/, e.g. FRS_REF=v1.0)
@@ -33,6 +33,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
     [ -s "$f" ] && { mac="$f"; break; }
   done
   [ -n "$mac" ] || { echo "frs-mac.sh not found in fetched tree (wrong ref?)" >&2; exit 1; }
+  export FRS_TREE="$tmpd"
   exec bash "$mac"
 fi
 # no args -> frs opens the interactive MENU; any args passthrough
