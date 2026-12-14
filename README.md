@@ -73,7 +73,8 @@ FreeInference and more. Model ids carry their provenance:
 form (measured by probing, captured from the provider, pinned by hand,
 or a conservative floor), and an optional tool-calling score. Large
 tool outputs in your history collapse to a stub (the newest stays
-full) — a measured session went from 115 KB to 6.7 KB. And restarting
+full) — our own take on the RTK-style token reduction, rebuilt for
+this stack; a measured session went from 115 KB to 6.7 KB. And restarting
 the stack never truncates an answer that is still being written.
 
 ## Companion widget
@@ -132,7 +133,8 @@ The carrier and the deployment runbooks come from
 (MIT) with a vendored overlay — gate fixes and declared context
 exposure that upstream has neither. The Gemini bridge is
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT). Built and maintained with
+(MIT). The headroom-compaction layer is our own build, inspired by
+the RTK line of token-reduction tools. Built and maintained with
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) under
 human direction.
 

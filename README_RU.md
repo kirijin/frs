@@ -136,7 +136,9 @@ Carrier и руководства по развёртыванию родилис
 (MIT) с вендорским оверлеем — исправления гейтов и объявленный
 контекст, чего в upstream нет. Мост Gemini —
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT).  Собрано и поддерживается с
+(MIT). Слой сокращения контекста — наша собственная сборка по
+мотивам линии RTK-инструментов для сокращения токенов. Собрано и
+поддерживается с
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) под
 человеческим руководством.
 
