@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - 'deploy/frs-mac.sh'
+      - 'stack/frsman.py'
+      - 'frs'
       - '.github/workflows/macos-install.yml'
 
 jobs:
