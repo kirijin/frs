@@ -6,17 +6,14 @@
 
 [Русский](README_RU.md) | [中文](README_ZH.md)
 
-I built frs because free AI models are scattered across a dozen
-providers, each wanting its own account, its own key and its own
-endpoint — and every request leaks who you are and what machine you
-run. frs replaces all of it with one small service on your own
-computer that speaks the OpenAI protocol: point any tool at it and you
-get a whole fleet of free models, discovered automatically, honestly
-labeled (how much context each model really takes, whether it can call
-tools), with *failover* that **never** drops your session into a smaller
-window than the model you started with. Before anything leaves your
-machine, the proxy scrubs your username, home paths, hostname and git
-identity into stable placeholders, so upstream caching keeps working.
+Free AI models are scattered across a dozen providers, each with its
+own account, key and endpoint — and every request leaks who you are.
+frs is one small service on your own computer that speaks the OpenAI
+protocol: point any tool at it and you get a fleet of free models,
+discovered automatically, honestly labeled, with *failover* that
+**never** shrinks your session's context window. The proxy scrubs
+usernames, home paths, hostnames and git identity into stable
+placeholders — upstream caching keeps working.
 
 Native on Linux, Windows and macOS; WSL2 runs the Linux path verbatim.
 
@@ -26,11 +23,10 @@ Linux and macOS:
 
     curl -fsSL frs.cache-node.online | sh
 
-One link, two systems: the script dispatches on `uname -s` — Linux
-gets the systemd stack, macOS gets launchd plists and its own
-installer (**no admin rights** either way). Installs pin to the latest
-audited tag, not `main` - a compromised `main` push installs
-nothing; `FRS_REF=main` tracks the development branch.
+One link, two systems — Linux gets the systemd stack, macOS gets
+launchd (**no admin rights** either way). Installs pin to the latest
+audited tag, not `main`: a compromised `main` push installs nothing.
+`FRS_REF=main` tracks the development branch.
 
 Windows (PowerShell):
 
@@ -39,10 +35,10 @@ Windows (PowerShell):
 > [!IMPORTANT]
 > After installation a custom provider named **Free-Redacted** appears in
 > your client's provider list — to make use of frs, pick models from its
-> roster. One honesty note about "free": the OpenCode free tier and the
-> OVH keyless lane work with zero setup; every other lane wants a key,
-> and those are free-tier registrations you make yourself — one env var
-> per lane, no payment anywhere, frs ships no credentials.
+> roster. Built in: the OpenCode free tier and the OVH keyless lane —
+> zero setup. Every other lane wants a free-tier key you register
+> yourself: one env var per lane, **no payment anywhere**. frs ships no
+> credentials.
 
 > [!CAUTION]
 > The `gemini-web` lane is identity-bearing: Google sees every prompt you
@@ -67,18 +63,16 @@ carrier,opencode,gsb`, `--clean`, `--agents hermes`, `--dry-run`.
          └── /<api-lane> ─▶ direct free APIs (keys in ~/.config/frs/.env)
 
 About 110 models across 17 lanes — OpenRouter, Kilo, NVIDIA NIM,
-OVHcloud (keyless, no account), Cerebras, Groq, the Gemini API,
-FreeInference and more. Model ids carry their provenance:
-`glm-5.3-flash [freeinf] 1M AG-75` — the lane, the context in short
-form (measured by probing, captured from the provider, pinned by hand,
-or a conservative floor), and an optional tool-calling score. Large
-tool outputs in your history collapse to a stub (the newest stays
-full) — our own take on the RTK-style token reduction, rebuilt for
-this stack; a measured session went from **115 KB to 6.7 KB**. And restarting
-the stack never truncates an answer that is still being written. When
-availability matters more than model identity, the roster also carries
-hopper pseudo-models — `256K-hopper`, `1M-hopper`, `loose-hopper` —
-that hop across every lane that fits.
+OVHcloud (keyless), Cerebras, Groq, the Gemini API, FreeInference and
+more. Model ids carry their provenance: `glm-5.3-flash [freeinf] 1M
+AG-75` — the lane, the context (measured, captured, pinned, or
+floored), an optional tool-calling score. Large tool outputs in your
+history collapse to a stub (the newest stays full) — an RTK-style
+reduction built for this stack; a measured session went from
+**115 KB to 6.7 KB**. Restarting the stack never truncates an answer
+still being written. When availability matters more than model
+identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
+`loose-hopper` — which hop across every lane that fits.
 
 ## Companion widget
 
