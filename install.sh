@@ -36,19 +36,19 @@ verify_tag_sig() { # $1=repo $2=tag
   command -v gpg >/dev/null 2>&1 || { say "tag signature: gpg unavailable - not verified (tag pin + TLS active)"; return 0; }
   command -v python3 >/dev/null 2>&1 || { say "tag signature: python3 unavailable - not verified (tag pin + TLS active)"; return 0; }
   FRS_HOME="${FRS_HOME:-$HOME/.config/frs}"
-  local gnupg="$FRS_HOME/gnupg"
+  gnupg="$FRS_HOME/gnupg"
   mkdir -p "$gnupg"; chmod 700 "$gnupg"
   GNUPGHOME="$gnupg"
   export GNUPGHOME
-  local fpr_file="$FRS_HOME/trusted-signing-fingerprint"
-  local ref_json obj_sha
+  fpr_file="$FRS_HOME/trusted-signing-fingerprint"
+  ref_json obj_sha
   ref_json="$(mktemp)" || return 0
   curl -fsSL --retry 2 "https://api.github.com/repos/$1/git/ref/tags/$2" -o "$ref_json" 2>/dev/null \
     || { say "tag signature: GitHub tag API unreachable - not verified (tag pin + TLS active)"; rm -f "$ref_json"; return 0; }
   obj_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['object']['sha'])" "$ref_json" 2>/dev/null)"
   rm -f "$ref_json"
   [ -n "$obj_sha" ] || { say "tag signature: could not resolve the tag object"; return 0; }
-  local tag_json sigf payf
+  tag_json sigf payf
   tag_json="$(mktemp)"; sigf="$(mktemp)"; payf="$(mktemp)"
   curl -fsSL --retry 2 "https://api.github.com/repos/$1/git/tags/$obj_sha" -o "$tag_json" 2>/dev/null || { rm -f "$tag_json" "$sigf" "$payf"; say "tag signature: tag object fetch failed - not verified"; return 0; }
   python3 - "$tag_json" "$sigf" "$payf" <<'PYEOF'
@@ -60,7 +60,7 @@ open(sys.argv[3], "w").write(v.get("payload") or "")
 PYEOF
   rm -f "$tag_json"
   if [ -f "$fpr_file" ]; then
-    local stored; stored="$(cat "$fpr_file" 2>/dev/null)"
+    stored; stored="$(cat "$fpr_file" 2>/dev/null)"
     if gpg --no-permission-warning --list-keys "$stored" >/dev/null 2>&1; then
       if gpg --no-permission-warning --verify "$sigf" "$payf" >/dev/null 2>&1; then
         say "tag signature verified (key $stored)"
@@ -81,10 +81,10 @@ PYEOF
     return 0
   fi
   # TOFU first run: resolve the signing key from the keyserver, store its fingerprint
-  local keyid
+  keyid
   keyid="$(gpg --no-permission-warning --list-packets "$sigf" 2>/dev/null | grep -m1 'keyid' | sed -n 's/.*keyid \([0-9A-F]*\).*/\1/p')"
   [ -n "$keyid" ] || { say "tag signature: no signing keyid in the tag object - not verified"; rm -f "$sigf" "$payf"; return 0; }
-  local key_src="" keys_asc=""
+  key_src="" keys_asc=""
   gpg --no-permission-warning --keyserver keyserver.ubuntu.com --recv-keys "$keyid" >/dev/null 2>&1 && key_src="keyserver.ubuntu.com"
   if [ -z "$key_src" ]; then
     for f in "$tmpd"/*/keys.asc "$tmpd/keys.asc"; do
@@ -95,7 +95,7 @@ PYEOF
   fi
   [ -n "$key_src" ] || { say "tag signature: signing key unavailable (keyserver unreachable, no keys.asc) - not recorded (tag pin + TLS active)"; rm -f "$sigf" "$payf"; return 0; }
   key_src=" via $key_src"
-  local fp
+  fp
   fp="$(gpg --no-permission-warning --list-keys --with-colons "$keyid" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')"
   [ -n "$fp" ] || { say "tag signature: fingerprint unavailable - not verified"; rm -f "$sigf" "$payf"; return 0; }
   if gpg --no-permission-warning --verify "$sigf" "$payf" >/dev/null 2>&1; then
