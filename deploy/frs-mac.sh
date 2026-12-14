@@ -13,7 +13,7 @@
 set -u
 
 REPO="${FRS_REPO:-kirijin/frs}"
-REF="${FRS_REF:-v1.1.0}"
+REF="${FRS_REF:-v1.2.0}"
 GSBVER="${FRS_GSB_VER:-v0.4.5}"
 ROOT="$HOME/.redact-proxy"
 CONFD="$HOME/.config/frs"
