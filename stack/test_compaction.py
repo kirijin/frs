@@ -124,7 +124,9 @@ def check(name, got, want):
 # fixtures under the carrier dir: the runner subprocess demonstrably
 # sees ~/.redact-proxy (it imports the module from there); tempfile
 # dirs under the session TMPDIR are NOT visible to the child
-fdir = pathlib.Path.home() / ".redact-proxy" / ".compact-fixtures"
+_fixture_root = os.environ.get("REDSRC") or str(
+    pathlib.Path(__file__).resolve().parent)
+fdir = pathlib.Path(_fixture_root) / ".compact-fixtures"
 fdir.mkdir(exist_ok=True)
 for name, obj in {"catalog.json": {"_doc": "fixture", "models": [], "key_env": {},
                                    "discover_routes": [], "discover_filter": {}},

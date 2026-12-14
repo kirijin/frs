@@ -55,7 +55,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # non-interactive shells (ssh cmd, cron) don't have them on PATH
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
-FRS_VERSION="1.0.0"
+FRS_VERSION="1.2.0"
 banner() {
   printf '%sfrs — Free-Redacted Stack v%s%s\n' "$C_B" "$FRS_VERSION" "$C_X"
   printf '%sfree models · one endpoint · identity stays home%s\n' "$C_DIM" "$C_X"
@@ -224,6 +224,8 @@ install_carrier() {
   cp "$CACHE/src/stack/test_ordering.py" "$CARRIER_DIR/" 2>/dev/null || true
   cp "$CACHE/src/stack/test_failover_guard.py" "$CARRIER_DIR/" 2>/dev/null || true
   cp "$CACHE/src/stack/agentic-probe.py" "$CARRIER_DIR/" 2>/dev/null || true
+  cp "$CACHE/src/stack/agents.py" "$CARRIER_DIR/" 2>/dev/null || {
+    fail "agents.py missing from the fetched tree - agent registration will be skipped"; }
   # per-machine configs are never clobbered by a reinstall: rules.json
   # carries personal identity patterns (template ships that block EMPTY),
   # catalog.json carries hand-curated roster pins, routes.json carries the

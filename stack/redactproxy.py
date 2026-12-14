@@ -412,7 +412,6 @@ HOPPER_FLOORS = {"256K-hopper": 262144, "1M-hopper": 1048576}
 HOPPERS = tuple(HOPPER_FLOORS) + ("loose-hopper",)
 for _h in HOPPERS:
     CATALOG_MODELS[_h] = ("hop", _h)   # synthetic: route marker "hop" -> [hop] tag
-HOPPERS = tuple(HOPPER_FLOORS) + ("loose-hopper",)
 HEALTH_INTERVAL = int(os.environ.get("REDACT_HEALTH_INTERVAL", "60"))
 DISCOVER_INTERVAL = int(os.environ.get("REDACT_DISCOVER_INTERVAL", "1800"))
 DISCOVER_TTL = int(os.environ.get("REDACT_DISCOVER_TTL", "604800"))
@@ -888,6 +887,14 @@ def _request_tokens(obj):
         return 1 << 30
 
 
+def _fleet_sort_key(kv):
+    """Deterministic fleet order for the chains and the roster:
+    supplementary last, then the model id, then the route - one
+    definition for both the hopper pools and the mirror scan."""
+    mid, (route, _um) = kv
+    return (is_supplementary(mid), mid.lower(), route.lower())
+
+
 def build_failover_chain(obj, hits):
     """Failover chain. Returns (chain, primary_mid).
 
@@ -920,10 +927,7 @@ def build_failover_chain(obj, hits):
     if route == "hop":
         floor = HOPPER_FLOORS.get(mid)   # None = loose: the request must fit
         need = max(floor or 0, _request_tokens(obj))
-        fleet = sorted(CATALOG_MODELS.items(),
-                       key=lambda kv: (is_supplementary(kv[0]),
-                                       kv[0].lower(),
-                                       kv[1][0].lower()))
+        fleet = sorted(CATALOG_MODELS.items(), key=_fleet_sort_key)
         for m2, (r2, u2) in fleet:
             if r2 == "hop" or m2 in PRUNED_ACTIVE or is_supplementary(m2):
                 continue
@@ -937,11 +941,9 @@ def build_failover_chain(obj, hits):
 
     # real model: primary + same-model mirrors only
     chain.append((mid, route, um))
+
     prim_ctx = _served_ctx(mid, um)
-    fleet = sorted(CATALOG_MODELS.items(),
-                   key=lambda kv: (is_supplementary(kv[0]),
-                                   kv[0].lower(),
-                                   kv[1][0].lower()))
+    fleet = sorted(CATALOG_MODELS.items(), key=_fleet_sort_key)
     for m2, (r2, u2) in fleet:
         if m2 == mid or r2 == route or m2 in PRUNED_ACTIVE:
             continue

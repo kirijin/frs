@@ -9,7 +9,7 @@ Commands:
   check                     updateability: origin commit vs the installed stamp
   check-notify              check + notification (the macOS timer entry point)
   update [--force]          fetch origin, stage, run the gates, swap, reload
-  uninstall [--purge-keys]  remove tasks + stack (keys kept unless purged)
+  uninstall                 remove tasks + stack (keys backed up first)
 
 Same state schema as the Linux frs (~/.config/frs/state.json). Pure
 stdlib. The task layer dispatches by platform: schtasks on Windows,
@@ -466,7 +466,7 @@ def cmd_update(args):
     missing = []
     for f in ("redactproxy.py", "frsman.py", "test_ordering.py",
               "test_failover_guard.py", "test_compaction.py", "smoke.py",
-              "agentic-probe.py"):
+              "agentic-probe.py", "agents.py"):
         src = os.path.join(stage, "stack", f)
         if os.path.isfile(src):
             shutil.copy(src, os.path.join(flat, f))
@@ -487,7 +487,7 @@ def cmd_update(args):
     if os.path.isfile(os.path.join(ROOT, "redactproxy.py")):
         os.replace(os.path.join(ROOT, "redactproxy.py"), prev)
     for f in ("redactproxy.py", "frsman.py", "test_ordering.py", "test_failover_guard.py",
-              "test_compaction.py", "smoke.py", "agentic-probe.py"):
+              "test_compaction.py", "smoke.py", "agentic-probe.py", "agents.py"):
         src = os.path.join(flat, f)
         if os.path.isfile(src):
             os.replace(src, os.path.join(ROOT, f))
@@ -506,7 +506,6 @@ def cmd_update(args):
 
 
 def cmd_uninstall(args):
-    purge = "--purge-keys" in args
     if IS_WIN:
         for t in ("frs-carrier", "frs-gsb"):
             subprocess.run(["schtasks", "/end", "/tn", t], capture_output=True)
@@ -520,9 +519,18 @@ def cmd_uninstall(args):
             pf = os.path.join(HOME, "Library", "LaunchAgents", plist)
             if os.path.isfile(pf):
                 os.remove(pf)
+    if os.path.isfile(ENVF):
+        kb = os.path.join(HOME, ".frs-keys-backup-" + stamp)
+        import shutil as _sh
+        _sh.copy2(ENVF, kb)
+        os.chmod(kb, 0o600)
+        print("lane keys backed up to %s (values never displayed; delete "
+              "the file when you no longer want them)" % kb)
     import shutil
     shutil.rmtree(ROOT, ignore_errors=True)
-    print("stack removed (keys %s)." % ("purged" if purge else "kept at %s" % ENVF))
+    if os.path.isfile(ENVF):
+        os.remove(ENVF)
+    print("stack removed - frs is gone.")
     return 0
 
 
