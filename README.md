@@ -134,7 +134,7 @@ The carrier and the deployment runbooks come from
 exposure that upstream has neither. The Gemini bridge is
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
 (MIT). The headroom-compaction layer is our own build, inspired by
-the RTK line of token-reduction tools. Built and maintained with
+the [RTK](https://github.com/rtk-ai/rtk) line of token-reduction tools. Built and maintained with
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) under
 human direction.
 

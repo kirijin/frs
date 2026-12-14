@@ -137,7 +137,8 @@ Carrier и руководства по развёртыванию родилис
 контекст, чего в upstream нет. Мост Gemini —
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
 (MIT). Слой сокращения контекста — наша собственная сборка по
-мотивам линии RTK-инструментов для сокращения токенов. Собрано и
+мотивам линии [RTK](https://github.com/rtk-ai/rtk)-инструментов для
+сокращения токенов. Собрано и
 поддерживается с
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) под
 человеческим руководством.

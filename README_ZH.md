@@ -128,8 +128,8 @@ carrier 和部署手册来自
 (MIT)，带有一层内嵌覆盖——包含网关修复和声明的上下文
 暴露功能，而上游版本均不具备。Gemini 桥接器是
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT)。上下文精简层由我们自行构建，灵感来自 RTK 系列的令牌精简
-工具。由
+(MIT)。上下文精简层由我们自行构建，灵感来自
+[RTK](https://github.com/rtk-ai/rtk) 系列的令牌精简工具。由
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 在
 人工指导下构建和维护。
 
