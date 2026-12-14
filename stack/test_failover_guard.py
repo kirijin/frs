@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Failover ctx-guard + auto-prune regression test for redactproxy.
+"""Failover contract + auto-prune regression test for redactproxy.
 
 Contracts under test:
-  G1  In ctx_guarded mode no alternate may have a SERVED ctx smaller than
-      the primary's (the window the client was shown never shrinks).
-  G2  An UNKNOWN window (DEFAULT_CTX) can never substitute for a known
-      larger one (unknown < known-large is excluded, hop-up is allowed).
-  G3  Same-upstream-id mirrors are guarded on SERVED values too — a stale
-      mirror pin must not shrink the window.
-  G4  same_model_only admits mirrors exclusively; legacy reproduces the
-      pre-guard chain (unguarded mirrors + all fleet alternates, capped 3).
-  G5  A pruned primary yields an empty chain flagged to the caller, and
+  F1  A real model chains to ITSELF and same-upstream-id mirrors only —
+      cross-model hops do not exist outside the hopper pseudo-models.
+      Mirrors are guarded on SERVED ctx (a stale mirror pin must not
+      shrink the window).
+  F2  Hopper pseudo-models are the ONLY place model hopping exists.
+      256K-hopper admits only models with SERVED ctx >= 262144;
+      1M-hopper only >= 1048576; loose-hopper admits everything that
+      fits the request (the request-size floor), hoppers themselves and
+      supplementary entries excluded, hoppers never hop to hoppers.
+  F3  A pruned primary yields an empty chain flagged to the caller, and
       pruned models vanish from /v1/models.
-  G6  413 is not a failover status (payload cannot shrink by hopping).
+  F4  413 is not a failover status (payload cannot shrink by hopping).
 
 Runs the proxy module in subprocesses against a synthetic fixture catalog
 (REDSRC override for CI, default = the installed carrier), like
@@ -24,7 +25,6 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import time
 
 FIXTURES = {
     "catalog.json": {
@@ -69,9 +69,6 @@ assert os.path.isfile(os.path.join(os.environ["REDSRC"], "redactproxy.py")), \
 sys.path.insert(0, os.environ["REDSRC"])
 import redactproxy as rp
 
-mode = os.environ["EXPECTED_MODE"]
-assert rp.FAILOVER_MODE == mode, (rp.FAILOVER_MODE, mode)
-
 # live capture of the shared upstream id (mirror pins inherit it)
 rp.DISCOVERED["big1"] = {"route": "big", "ts": time.time(), "ctx": 1048576}
 
@@ -83,10 +80,9 @@ def chain_for(mid, pruned=None):
         rp.PRUNED_ACTIVE.clear()
     hits = {}
     ch, prim = rp.build_failover_chain({"model": mid}, hits)
-    # json round-trip turns tuples into lists — compare lists everywhere
     return [[m, r] for (m, r, u) in ch], prim
 
-out = {"mode": mode}
+out = {}
 out["big1"] = chain_for("big1")
 out["small1"] = chain_for("small1")
 out["unknown1"] = chain_for("unknown1")
@@ -99,6 +95,7 @@ out["roster_ctx"] = {r["id"]: r.get("context_length") for r in rows}
 out["roster_src"] = {r["id"]: r.get("ctx_source") for r in rows}
 out["default_floor"] = rp.DEFAULT_CTX
 out["statuses_413"] = 413 in rp.FAILOVER_STATUSES
+out["hoppers_in_roster"] = [r["id"] for r in rows if "[hop]" in r["id"]]
 # prune: aliased pin is SERVED when its upstream id is listed, even though
 # the display id can never appear in a lane listing
 rp.PRUNED_ACTIVE.clear(); rp.PRUNED_ACTIVE.update({"small1"})
@@ -111,10 +108,14 @@ out["aliased_pin_missing_after_real_miss"] = rp.PRUNE_STATE["models"].get("mirro
 # served-ctx resolution proofs
 out["mirror_ctx"] = rp._served_ctx("mirror/big1", "big1")      # via shared id
 out["stale_mirror_ctx"] = rp._served_ctx("mirror-stale/big1", "big1")  # pin wins
+# hoppers: chain shapes (256K floor admits big1+equal1, excludes small1)
+out["hop256"] = chain_for("256K-hopper")
+out["hop1m"] = chain_for("1M-hopper")
+out["hoploose"] = chain_for("loose-hopper")
 print(json.dumps(out))
 '''
 
-def run_case(td, mode):
+def run_case(td):
     env = dict(os.environ,
                REDACT_CATALOG=str(pathlib.Path(td) / "catalog.json"),
                REDACT_ROUTES=str(pathlib.Path(td) / "routes.json"),
@@ -122,17 +123,13 @@ def run_case(td, mode):
                REDACT_DISCOVERED=str(pathlib.Path(td) / "discovered.json"),
                REDACT_PRUNE_STATE=str(pathlib.Path(td) / "prune_state.json"),
                REDACT_DOTENV=str(pathlib.Path(td) / "no.env"),
-               REDSRC=os.environ.get("REDSRC",
-                                     str(pathlib.Path.home() / ".redact-proxy")),
+               REDSRC=home if False else str(pathlib.Path(os.environ["REDSRC"])) if "REDSRC" in os.environ else str(pathlib.Path.home() / ".redact-proxy"),
                REDACT_LISTEN="127.0.0.1:0",
-               REDACT_UPSTREAM="https://upstream.example",
-               EXPECTED_MODE=mode)
-    if mode != "ctx_guarded":   # module default is ctx_guarded
-        env["REDACT_FAILOVER_MODE"] = mode
+               REDACT_UPSTREAM="https://default.example")
     r = subprocess.run([sys.executable, "-c", RUNNER],
                        capture_output=True, text=True, env=env)
     if r.returncode != 0:
-        print(f"RUNNER FAIL ({mode}):", r.stderr[-1800:])
+        print(f"RUNNER FAIL:", r.stderr[-1800:])
         sys.exit(1)
     return json.loads(r.stdout.strip())
 
@@ -145,34 +142,32 @@ with tempfile.TemporaryDirectory() as td:
     for name, obj in FIXTURES.items():
         (pathlib.Path(td) / name).write_text(json.dumps(obj, indent=1))
 
-    # ---- run 1: ctx_guarded (default) ----
-    g = run_case(td, "ctx_guarded")
-    # G1/G3: big1 (1M) — live mirror in, stale mirror OUT, small1/unknown1 OUT
-    check("guarded big1 chain", g["big1"][0],
-          [["big1", "big"], ["mirror/big1", "mirror"], ["equal1", "small2"]])
-    # small1 (262K): hop-up allowed, equal-DEFAULT allowed, cap 3
-    check("guarded small1 chain", g["small1"][0],
-          [["small1", "small"], ["big1", "big"], ["equal1", "small2"]])
-    # unknown1 (DEFAULT 262144): big1 admitted (hop-up)
-    check("guarded unknown1 chain", g["unknown1"][0],
-          [["unknown1", "zeta"], ["big1", "big"], ["equal1", "small2"]])
+    # ---- F1: real models chain to self + same-model mirrors only ----
+    g = run_case(td)
+    # big1 (1M) — live mirror in, stale mirror OUT (guard), small1/equal1 OUT
+    check("big1 chain = self + guarded mirrors", g["big1"][0],
+          [["big1", "big"], ["mirror/big1", "mirror"]])
+    # small1 (262K): equal1 shares the ctx but is a DIFFERENT model — no hop
+    check("small1 chain = self only", g["small1"][0],
+          [["small1", "small"]])
+    # unknown1 (DEFAULT): no mirrors, NO alternates — hopping does not exist
+    check("unknown1 chain = self only", g["unknown1"][0],
+          [["unknown1", "zeta"]])
     # G2 proof: mirror resolves via the shared id's live capture, stale pin wins for the stale mirror
     check("mirror ctx via shared id", g["mirror_ctx"], 1048576)
     check("stale mirror ctx pin wins", g["stale_mirror_ctx"], 262144)
-    # G5: pruned primary -> empty chain + caller flag; roster excludes it
+    # F3: pruned primary -> empty chain + caller flag; roster excludes it
     check("pruned primary chain", (g["pruned_primary"][0], g["pruned_primary"][1]),
           ([], "small1"))
     check("roster excludes pruned", "small1 [small] 262K" in g["roster_ids"], False)
     check("roster keeps others", "big1 [big] 1M" in g["roster_ids"], True)
-    # roster ctx resolution mirrors the guard: mirror/big1 inherits the
-    # shared id's live capture (1M), NOT DEFAULT
     mrow = [v for k, v in g["roster_ctx"].items() if k.startswith("mirror/big1 [mirror]")]
     check("roster mirror ctx via shared id", mrow, [1048576])
     # aliased-pin prune semantics: served via upstream id, real miss counted once
     check("aliased pin served via upstream id", g["aliased_pin_missing"], 0)
     check("aliased pin not pruned on upstream sighting", g["aliased_pin_pruned"], False)
     check("aliased pin real miss counted once", g["aliased_pin_missing_after_real_miss"], 1)
-    # G6
+    # F4
     check("413 not a failover status", g["statuses_413"], False)
     # ctx_source contract: a guess never masquerades as a report
     check("DEFAULT is the 32768 floor", g["default_floor"], 32768)
@@ -183,26 +178,43 @@ with tempfile.TemporaryDirectory() as td:
     brow = [v for k, v in g["roster_src"].items() if k.startswith("big1 [big]")]
     check("pin ctx_source=pin", brow, ["pin"])
 
-    # ---- run 2: same_model_only ----
-    s = run_case(td, "same_model_only")
-    # mirrors only; the stale mirror is guard-excluded even as a mirror
-    check("strict big1 chain", s["big1"][0],
-          [["big1", "big"], ["mirror/big1", "mirror"]])
-    check("strict small1 chain", s["small1"][0], [["small1", "small"]])
-
-    # ---- run 3: legacy (pre-guard parity) ----
-    l = run_case(td, "legacy")
-    # mirrors unguarded in fleet order ('-' < '/'), then alternates, cap 3:
-    # mirror-stale/big1 rides along exactly as the pre-guard code admitted it
-    check("legacy big1 chain", l["big1"][0],
-          [["big1", "big"], ["mirror-stale/big1", "mirror2"], ["mirror/big1", "mirror"]])
-    check("legacy small1 chain", l["small1"][0],
-          [["small1", "small"], ["big1", "big"], ["equal1", "small2"]])
+    # ---- F2: hoppers — the only model hopping ----
+    h = g   # the out dict: hop256/hop1m/hoploose inside
+    # 256K floor: big1(1M) + equal1(1M) in; small1(262K) in; unknown1(DEFAULT
+    # 32768) OUT — a model with an unknown window cannot stand in for a
+    # known larger one; whisper = supplementary, OUT; mirrors: mirror/big1
+    # (upstream big1, 1M served) in, mirror-stale (262K pin) OUT.
+    ids256 = [m for m, _ in h["hop256"][0]]
+    check("256K-hopper has big1", "big1" in ids256, True)
+    check("256K-hopper has equal1", "equal1" in ids256, True)
+    check("256K-hopper has small1", "small1" in ids256, True)
+    check("256K-hopper has mirror/big1", "mirror/big1" in ids256, True)
+    check("256K-hopper: stale mirror IN (served 262144 = floor)",
+          "mirror-stale/big1" in ids256, True)
+    check("256K-hopper: unknown1 OUT (unknown window)", "unknown1" in ids256, False)
+    check("256K-hopper: whisper OUT (supplementary)", "whisper-small" in ids256, False)
+    check("256K-hopper: no hoppers in pool", any(x.endswith("-hopper") for x in ids256), False)
+    # 1M floor: only big1(1M) and equal1(1M)
+    ids1m = [m for m, _ in g["hop1m"][0]]
+    check("1M-hopper has big1", "big1" in ids1m, True)
+    check("1M-hopper has equal1", "equal1" in ids1m, True)
+    check("1M-hopper: small1 OUT (262K < 1M)", "small1" in ids1m, False)
+    # loose: everything fits the tiny request, hoppers/supplementary excluded
+    idsloose = [m for m, _ in g["hoploose"][0]]
+    check("loose has big1", "big1" in idsloose, True)
+    check("loose has small1", "small1" in idsloose, True)
+    check("loose has unknown1", "unknown1" in idsloose, True)
+    check("loose: whisper OUT (supplementary)", "whisper-small" in idsloose, False)
+    check("loose: no hoppers in pool", any(x.endswith("-hopper") for x in idsloose), False)
+    # hoppers present in the roster with the [hop] tag
+    check("hoppers listed with [hop] tag",
+          [k for k in g["hoppers_in_roster"] if k.startswith("256K-hopper [hop]")],
+          ["256K-hopper [hop]"])
 
 if fails:
     print("GUARD FAIL")
     for f in fails:
         print("  ", f)
     sys.exit(1)
-print("GUARD PASS: ctx_guarded / same_model_only / legacy chains, "
-      "prune, roster, mirror-ctx, 413 all as contracted")
+print("GUARD PASS: real-model mirrors-only chains, hopper tiers (256K/1M/loose),")
+print("prune, roster, mirror-ctx, 413, ctx_source — all as contracted")

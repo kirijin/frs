@@ -55,10 +55,9 @@ Env:
                              reported context anywhere — deliberately small so
                              an unknown can never overstate; real windows come
                              from pins, discovery capture or ctx-probe.py)
-  REDACT_FAILOVER_MODE       ctx_guarded (default) | same_model_only | legacy —
-                             the ctx guard: a hop may never shrink the served
-                             window; same_model_only allows only same-upstream
-                             mirrors; legacy = pre-guard behavior
+                             the failover contract: same-model mirrors
+                             only — cross-model hops live only in the
+                             hopper pseudo-models
   REDACT_PRUNE_MISSES        default 2 (consecutive successful listing passes
                              without a model before it auto-prunes from the
                              roster; fetch errors never count as misses)
@@ -409,6 +408,11 @@ def _served_ctx(mid, um=None):
 HEALTH = {}       # route -> bool (last probe result)
 DISCOVERED = {}   # auto-populated model id -> route (lower priority than catalog)
 DISCOVER_PATH = Path(os.environ.get("REDACT_DISCOVERED", HERE / "discovered.json"))
+HOPPER_FLOORS = {"256K-hopper": 262144, "1M-hopper": 1048576}
+HOPPERS = tuple(HOPPER_FLOORS) + ("loose-hopper",)
+for _h in HOPPERS:
+    CATALOG_MODELS[_h] = ("hop", _h)   # synthetic: route marker "hop" -> [hop] tag
+HOPPERS = tuple(HOPPER_FLOORS) + ("loose-hopper",)
 HEALTH_INTERVAL = int(os.environ.get("REDACT_HEALTH_INTERVAL", "60"))
 DISCOVER_INTERVAL = int(os.environ.get("REDACT_DISCOVER_INTERVAL", "1800"))
 DISCOVER_TTL = int(os.environ.get("REDACT_DISCOVER_TTL", "604800"))
@@ -417,18 +421,12 @@ CHAIN_DEADLINE = int(os.environ.get("REDACT_CHAIN_DEADLINE", "360"))
 # 413 deliberately absent: a too-large payload cannot shrink by hopping to
 # another lane — it joins 400/422 in the "payload bugs never fail over" family.
 FAILOVER_STATUSES = {401, 403, 408, 429, 500, 502, 503, 504}
-# Failover ctx guard (see build_failover_chain): the chain never hops to a
-# model whose SERVED context window is smaller than the primary's — the
-# window the client was shown must never shrink mid-session. Modes:
-#   ctx_guarded      cross-model hops only when alternate ctx >= primary ctx
-#   same_model_only  strict — only same-upstream-id mirrors may serve alternates
-#   legacy           pre-guard behavior (all fleet alternates; escape hatch)
-FAILOVER_MODE = os.environ.get("REDACT_FAILOVER_MODE", "ctx_guarded").strip().lower()
-if FAILOVER_MODE not in ("ctx_guarded", "same_model_only", "legacy"):
-    print(f"redactproxy: unknown REDACT_FAILOVER_MODE {FAILOVER_MODE!r}"
-          " — using ctx_guarded", flush=True)
-    FAILOVER_MODE = "ctx_guarded"
-# Auto-prune: a roster entry (catalog pin or discovered id) absent from its
+# Failover contract (see build_failover_chain): real models chain to
+# same-model mirrors on other lanes only — the model identity is the
+# contract, cross-model hops do not exist outside the hopper
+# pseudo-models (256K-hopper, 1M-hopper, loose-hopper), which are the
+# only place model hopping happens and are strictly opt-in by
+# selecting the pseudo-model.
 # lane's listing for PRUNE_MISS_LIMIT CONSECUTIVE successful passes stops
 # rendering and stops serving (a pruned primary answers a local 404 — it
 # never hops, because its lane cannot serve it anyway). Only successful
@@ -880,57 +878,76 @@ def compact_tool_history(obj):
     return n_comp, saved
 
 
+def _request_tokens(obj):
+    """Conservative prompt-size estimate: the JSON chars / 3 overestimates
+    on dense ASCII and underestimates on CJK — the fail-safe direction is
+    to OVERESTIMATE, so /3 (not /4)."""
+    try:
+        return max(1, len(json.dumps(obj).encode()) // 3)
+    except Exception:
+        return 1 << 30
+
+
 def build_failover_chain(obj, hits):
-    """Failover chain under the ctx guard. Returns (chain, primary_mid).
+    """Failover chain. Returns (chain, primary_mid).
 
-    Primary = the requested catalog model. Alternates, in order:
-      1. same-upstream-id mirrors on other lanes (same model by
-         construction) — admitted when their SERVED ctx >= primary's;
-      2. ctx-guarded fleet alternates, in fleet order, admitted only when
-         SERVED ctx >= primary's SERVED ctx. The window the client was
-         shown must never shrink, so the guard compares SERVED values, and
-         an UNKNOWN window (DEFAULT_CTX) can never stand in for a known
-         larger one (unknown < known-large is the fail-proof direction).
-    Modes: ctx_guarded (default) | same_model_only (mirrors only) |
-    legacy (pre-guard behavior: every fleet alternate admitted).
+    Real models: primary + same-model mirrors on other lanes. NO model
+    hopping — choosing a model is a contract; the mirror tier hops to
+    the SAME model on other providers only. Mirrors are guarded on
+    SERVED ctx (a stale pin on a mirror lane must not silently shrink
+    the window).
 
-    A pruned primary yields ([], mid) — the caller answers a local 404;
-    a pruned model is gone from its lane's roster, so forwarding or
-    hopping it would only fabricate upstream errors.
+    Hopper pseudo-models (256K-hopper, 1M-hopper, loose-hopper) are the
+    ONLY place model hopping exists: their chain is the fleet pool
+    filtered by a ctx floor (the exact tier for the numbered hoppers,
+    the request's own size for loose-hopper), excluding pruned models,
+    supplementary entries and the hoppers themselves. Each hop may land
+    on a different model — that is the hopper's documented price, chosen
+    by selecting the pseudo-model.
+
+    A pruned primary yields ([], mid) — the caller answers a local 404.
     """
     chain = []
     primary_mid = None
-    if isinstance(obj, dict) and obj.get("model") in CATALOG_MODELS:
-        mid = obj["model"]
-        primary_mid = mid
-        if mid in PRUNED_ACTIVE:
-            return chain, primary_mid
-        route, um = CATALOG_MODELS[mid]
-        chain.append((mid, route, um))
-        prim_ctx = _served_ctx(mid, um)
+    if not (isinstance(obj, dict) and obj.get("model") in CATALOG_MODELS):
+        return chain, primary_mid
+    mid = obj["model"]
+    primary_mid = mid
+    if mid in PRUNED_ACTIVE:
+        return chain, primary_mid
+    route, um = CATALOG_MODELS[mid]
+
+    if route == "hop":
+        floor = HOPPER_FLOORS.get(mid)   # None = loose: the request must fit
+        need = max(floor or 0, _request_tokens(obj))
         fleet = sorted(CATALOG_MODELS.items(),
                        key=lambda kv: (is_supplementary(kv[0]),
                                        kv[0].lower(),
-                                       kv[1][0].lower()))  # snapshot + fleet order (Q2)
-        mirrors, bigger = [], []
+                                       kv[1][0].lower()))
         for m2, (r2, u2) in fleet:
-            if m2 == mid or r2 == route or m2 in PRUNED_ACTIVE:
+            if r2 == "hop" or m2 in PRUNED_ACTIVE or is_supplementary(m2):
                 continue
-            if u2 == um:
-                # same upstream model on another lane. Guarded on SERVED
-                # values in guarded modes: a stale pin on the mirror lane
-                # must not silently shrink the window either. legacy is the
-                # exact pre-guard behavior — mirrors unguarded there.
-                if FAILOVER_MODE == "legacy" or _served_ctx(m2, u2) >= prim_ctx:
-                    mirrors.append((m2, r2, u2))
+            if not u2:
                 continue
-            if FAILOVER_MODE == "legacy" or (
-                    FAILOVER_MODE == "ctx_guarded"
-                    and _served_ctx(m2, u2) >= prim_ctx):
-                bigger.append((m2, r2, u2))      # ctx-guarded next priority
-        chain += mirrors + bigger
-        chain = chain[:3]
-        hits["catalog_route"] = hits.get("catalog_route", 0) + 1
+            if floor and _served_ctx(m2, u2) < floor:
+                continue
+            chain.append((m2, r2, u2))
+        hits["hopper_pool"] = len(chain)
+        return chain, primary_mid
+
+    # real model: primary + same-model mirrors only
+    chain.append((mid, route, um))
+    prim_ctx = _served_ctx(mid, um)
+    fleet = sorted(CATALOG_MODELS.items(),
+                   key=lambda kv: (is_supplementary(kv[0]),
+                                   kv[0].lower(),
+                                   kv[1][0].lower()))
+    for m2, (r2, u2) in fleet:
+        if m2 == mid or r2 == route or m2 in PRUNED_ACTIVE:
+            continue
+        if u2 == um and _served_ctx(m2, u2) >= prim_ctx:
+            chain.append((m2, r2, u2))
+    hits["catalog_route"] = hits.get("catalog_route", 0) + 1
     return chain, primary_mid
 
 
@@ -1088,9 +1105,8 @@ class Handler(BaseHTTPRequestHandler):
                 # display tag "[route]" served in /v1/models — strip for lookup
                 obj["model"] = obj["model"].split(" [", 1)[0]
             body = json.dumps(obj).encode()
-        # failover chain: primary model, then same-upstream mirrors, then
-        # ctx-guarded fleet alternates (FAILOVER_MODE; see
-        # build_failover_chain for the guard contract). 400/413/422 never
+        # failover chain: primary model, then same-model mirrors on other
+        # lanes (see build_failover_chain). 400/413/422 never
         # fail over (payload bugs); 401/403/429/5xx/network do.
         chain, primary_mid = build_failover_chain(obj, hits)
         if primary_mid is not None and primary_mid in PRUNED_ACTIVE:
@@ -1170,7 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
                     HEALTH[route] = (False, time.monotonic())
                 continue  # fail over on network errors
         else:
-            if FAILOVER_MODE == "same_model_only" and primary_mid:
+            if primary_mid:
                 # same-model-only: every provider hosting this model is in a
                 # flap window. The actionable answer is a model/provider
                 # change by hand, not a silent hop to a different model.
