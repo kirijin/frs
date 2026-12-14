@@ -13,7 +13,7 @@ run. frs replaces all of it with one small service on your own
 computer that speaks the OpenAI protocol: point any tool at it and you
 get a whole fleet of free models, discovered automatically, honestly
 labeled (how much context each model really takes, whether it can call
-tools), with failover that never drops your session into a smaller
+tools), with *failover* that **never** drops your session into a smaller
 window than the model you started with. Before anything leaves your
 machine, the proxy scrubs your username, home paths, hostname and git
 identity into stable placeholders, so upstream caching keeps working.
@@ -28,7 +28,7 @@ Linux and macOS:
 
 One link, two systems: the script dispatches on `uname -s` — Linux
 gets the systemd stack, macOS gets launchd plists and its own
-installer (no admin rights either way). Installs pin to the latest
+installer (**no admin rights** either way). Installs pin to the latest
 audited tag, not `main` - a compromised `main` push installs
 nothing; `FRS_REF=main` tracks the development branch.
 
@@ -74,7 +74,7 @@ form (measured by probing, captured from the provider, pinned by hand,
 or a conservative floor), and an optional tool-calling score. Large
 tool outputs in your history collapse to a stub (the newest stays
 full) — our own take on the RTK-style token reduction, rebuilt for
-this stack; a measured session went from 115 KB to 6.7 KB. And restarting
+this stack; a measured session went from **115 KB to 6.7 KB**. And restarting
 the stack never truncates an answer that is still being written.
 
 ## Companion widget
@@ -109,12 +109,12 @@ drifts (a marker file when headless).
 > activates — but that is the trust model, stated plainly.
 
 > [!NOTE]
-> The opencode bridge runs natively on Linux only — its TLS gate
+> The `opencode` bridge runs natively on Linux only — its TLS gate
 > refuses Windows and macOS (measured), so on those systems the lane
 > stays absent. On VPN/tunnel hosts, opencode.ai must bypass the
 > tunnel or the lane dies.
 
-- Egress decides lane verdicts: a 403/401 on a fresh box is egress
+- Egress decides lane verdicts: a `403/401` on a fresh box is egress
   until proven otherwise. Free lanes change without notice — `frs
   health` is the contract.
 
