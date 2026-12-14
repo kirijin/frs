@@ -1543,7 +1543,6 @@ menu() {
         done ;;
       7) cmd_cookie ;;
       8) cmd_uninstall ;;
-      8) cmd_uninstall ;;
       11) cmd_reinstall --components carrier,opencode,gsb ;;
       0) exit 0 ;;
     esac
