@@ -461,7 +461,7 @@ def cmd_update(args):
         return 1
     # flat-stage exactly like the installer does (the repo tree nests under
     # stack/; the runtime is flat) - the gates and the swap need that layout
-    import shutil
+    import shutil, tempfile
     flat = tempfile.mkdtemp(prefix="frs-flat-")
     missing = []
     for f in ("redactproxy.py", "frsman.py", "test_ordering.py",
