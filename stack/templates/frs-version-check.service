@@ -5,5 +5,4 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/frs check --notify
-Environment=DBUS_SESSION_BUS_ADDRESS=[REDACTED]
 TimeoutStartSec=1000
