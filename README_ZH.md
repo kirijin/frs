@@ -68,10 +68,37 @@ FreeInference等。模型ID包含其来源信息：
 完整）——某次经过测量的会话从 **115 KB 缩减至 6.7 KB**。而且重启
 堆栈时，绝不会截断仍在写入中的答案。当可用性比模型身份更重要时，
 列表中还有跳转器——`256K-hopper`、`1M-hopper`、`loose-hopper`——
-它们会在所有合适的通道之间跳转。安装器还会把 Free-Redacted 自动注册
-到检测到的每个编码代理和 GUI——Hermes、OpenCode、Zed、pi、Jan、
-LibreChat 等——带标记、幂等且经过验证；`frs agents scan` 显示完整
-矩阵。
+它们会在所有合适的通道之间跳转。
+
+<details>
+<summary><strong>支持的客户端</strong>——安装器会自动注册到检测到的
+每个客户端；<code>frs agents scan</code> 显示实时矩阵</summary>
+
+自动注册（写入配置、先备份、经校验）：
+
+| 客户端 | 写入位置 |
+|---|---|
+| Hermes Agent | `~/.hermes/config.yaml` 提供方条目（不切换你的当前模型） |
+| OpenCode | `opencode.json` 提供方 + 模型映射 |
+| pi | `models.json` 提供方条目 |
+| Jan | `config.toml` 提供方条目 |
+| LibreChat | `librechat.yaml` 端点 |
+| dsh (DeepSeek Harness) | `settings.yaml` 提供方条目 |
+| Continue | `config.yaml` 模型条目 |
+| 一切读取 `OPENAI_BASE_URL` 的工具 | 仅环境变量导出 |
+
+引导式（UI 或状态库管理——你填两个字段，我们打印具体是哪些）：
+Zed（JSONC——带注释的配置我们绝不重写）、Cline、Roo Code、Cursor、
+Windsurf、OpenHands、LM Studio、Cherry Studio、Msty、AnythingLLM、
+Kilo Code。
+
+不兼容（协议格式问题，而非配置）：Codex CLI（仅 Responses API）、
+Claude Code（Anthropic 协议）、Gemini CLI（Google 协议）。
+
+</details>
+
+注册带标记、幂等且经校验——`frs uninstall` 会移除它写入的每一个
+代码块。
 
 ## 配套小部件
 

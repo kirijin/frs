@@ -72,10 +72,36 @@ reduction built for this stack; a measured session went from
 **115 KB to 6.7 KB**. Restarting the stack never truncates an answer
 still being written. When availability matters more than model
 identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
-`loose-hopper` — which hop across every lane that fits. The installer
-also self-registers Free-Redacted into every coding agent and GUI it
-detects — Hermes, OpenCode, Zed, pi, Jan, LibreChat and more — marked,
-idempotent, and verified; `frs agents scan` shows the full matrix.
+`loose-hopper` — which hop across every lane that fits.
+
+<details>
+<summary><strong>Supported clients</strong> — the installer registers itself into every one it detects; <code>frs agents scan</code> shows the live matrix</summary>
+
+Auto-registered (config written, backed up, verified):
+
+| Client | Where it lands |
+|---|---|
+| Hermes Agent | `~/.hermes/config.yaml` provider entry (never switches your active model) |
+| OpenCode | `opencode.json` provider + model map |
+| pi | `models.json` provider entry |
+| Jan | `config.toml` provider entry |
+| LibreChat | `librechat.yaml` endpoint |
+| dsh (DeepSeek Harness) | `settings.yaml` provider entry |
+| Continue | `config.yaml` model entry |
+| Anything reading `OPENAI_BASE_URL` | env exports only |
+
+Guided (UI- or state-managed — you enter two fields, we print exactly which):
+Zed (JSONC — we never round-trip commented configs), Cline, Roo Code,
+Cursor, Windsurf, OpenHands, LM Studio, Cherry Studio, Msty,
+AnythingLLM, Kilo Code.
+
+Not compatible (wire format, not config): Codex CLI (Responses API
+only), Claude Code (Anthropic wire), Gemini CLI (Google wire).
+
+</details>
+
+The registration is marked, idempotent, and verified — and `frs
+uninstall` removes every block it wrote.
 
 ## Companion widget
 

@@ -52,6 +52,11 @@ GUIDED = {
               " route through it while active." % CARRIER,
     "cline": "Cline: Settings > Providers > API Provider = OpenAI Compatible;"
             " base URL %s, key REDACT_API_KEY." % CARRIER,
+    "roo": "Roo Code (archived 2026-05; the successor is Kilo Code - use the"
+           " Kilo checklist): Settings > Providers > OpenAI Compatible;"
+           " base URL %s, key REDACT_API_KEY." % CARRIER,
+    "windsurf": "Windsurf: Settings > Windsurf Settings > Models > Custom"
+                " (OpenAI-compatible): base URL %s, key REDACT_API_KEY." % CARRIER,
     "openhands": "OpenHands: Settings > LLM > Advanced: base URL %s,"
                  " key REDACT_API_KEY, model any id from frs health." % CARRIER,
     "lmstudio": "LM Studio: the remote endpoints are UI/plugin-managed."
@@ -265,7 +270,9 @@ def _upsert_block(path, block):
             backup = "%s.frs-backup-%d" % (path, int(time.time()))
             shutil.copy2(p, backup)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(new, encoding="utf-8")
+        tmp = p.with_suffix(p.suffix + ".frs-tmp")
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(tmp, p)          # atomic: a crash mid-write never truncates
         os.chmod(p, 0o600)
     return new != src, backup
 
@@ -287,8 +294,10 @@ def _json_upsert(path, mutate):
             backup = "%s.frs-backup-%d" % (path, int(time.time()))
             shutil.copy2(p, backup)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                     encoding="utf-8")
+        tmp = p.with_suffix(p.suffix + ".frs-tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, p)          # atomic: a crash mid-write never truncates
         os.chmod(p, 0o600)
     return before != after, backup
 

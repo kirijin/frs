@@ -74,10 +74,39 @@ AG-75` — линия, контекст (замерен, снят, закреп�
 Перезапуск стека не обрезает ответ, который ещё пишется. Когда
 доступность важнее идентичности модели, в ростере есть хопперы —
 `256K-hopper`, `1M-hopper`, `loose-hopper` — они прыгают по всем
-линиям, которые подходят. Установщик сам регистрирует
-Free-Redacted в каждом найденном агенте и GUI — Hermes, OpenCode,
-Zed, pi, Jan, LibreChat и другие — с метками, идемпотентно и с
-проверкой; `frs agents scan` показывает всю матрицу.
+линиям, которые подходят.
+
+<details>
+<summary><strong>Поддерживаемые клиенты</strong> — установщик сам
+регистрируется в каждом обнаруженном; <code>frs agents scan</code>
+показывает живую матрицу</summary>
+
+Автосегистрация (конфиг пишется, бэкапится, проверяется):
+
+| Клиент | Куда попадает |
+|---|---|
+| Hermes Agent | провайдер в `~/.hermes/config.yaml` (активную модель не переключает) |
+| OpenCode | провайдер + карта моделей в `opencode.json` |
+| pi | провайдер в `models.json` |
+| Jan | провайдер в `config.toml` |
+| LibreChat | эндпоинт в `librechat.yaml` |
+| dsh (DeepSeek Harness) | провайдер в `settings.yaml` |
+| Continue | модель в `config.yaml` |
+| Всё, что читает `OPENAI_BASE_URL` | только env-экспорты |
+
+Под руководством (UI или state-хранилище — вы вводите два поля, мы
+печатаем какие): Zed (JSONC — конфиги с комментариями мы не
+переписываем), Cline, Roo Code, Cursor, Windsurf, OpenHands, LM Studio,
+Cherry Studio, Msty, AnythingLLM, Kilo Code.
+
+Не совместимы (формат протокола, не конфига): Codex CLI (только
+Responses API), Claude Code (Anthropic-протокол), Gemini CLI
+(Google-протокол).
+
+</details>
+
+Регистрация помечена, идемпотентна и проверяется — `frs uninstall`
+удаляет каждый написанный блок.
 
 ## Виджет-компаньон
 
