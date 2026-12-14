@@ -72,7 +72,7 @@ FreeInference и другие. Идентификаторы несут пров�
     frs check                    обновляемость: по коммитам (не теги)
     frs update [--force]         установка через гейты с откатом
     frs uninstall [--purge-keys]
-    frs agentic | aa --refresh   проба tool-calling; индекс AA
+    frs agentic                  проба tool-calling
 
 В Windows та же поверхность — `frsman.py` в папке стека (status,
 health, check --json, update --force, uninstall). В macOS нотификатор
@@ -109,9 +109,7 @@ Carrier и руководства по развёртыванию родилис
 (MIT) с вендорским оверлеем — исправления гейтов и объявленный
 контекст, чего в upstream нет. Мост Gemini —
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT). Оценки Intelligence Index — от
-[Artificial Analysis](https://artificialanalysis.ai/), авторство
-обязательно. Собрано и поддерживается с
+(MIT).  Собрано и поддерживается с
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) под
 человеческим руководством.
 

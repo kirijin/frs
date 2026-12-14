@@ -127,7 +127,7 @@ except Exception: print("")')"
 # ---- 5. stage (flat at the stack root, .prev rollback, virgin configs)
 step "5. stage"
 mkdir -p "$ROOT"
-for f in redactproxy.py frsman.py test_ordering.py test_failover_guard.py test_compaction.py smoke.py agentic-probe.py aa-fetch.py; do
+for f in redactproxy.py frsman.py test_ordering.py test_failover_guard.py test_compaction.py smoke.py agentic-probe.py; do
   [ -f "$STAGE/stack/$f" ] && cp -f "$STAGE/stack/$f" "$ROOT/$f"
 done
 for f in catalog.json routes.json rules.json; do

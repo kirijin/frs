@@ -466,7 +466,7 @@ def cmd_update(args):
     missing = []
     for f in ("redactproxy.py", "frsman.py", "test_ordering.py",
               "test_failover_guard.py", "test_compaction.py", "smoke.py",
-              "agentic-probe.py", "aa-fetch.py"):
+              "agentic-probe.py"):
         src = os.path.join(stage, "stack", f)
         if os.path.isfile(src):
             shutil.copy(src, os.path.join(flat, f))
@@ -487,7 +487,7 @@ def cmd_update(args):
     if os.path.isfile(os.path.join(ROOT, "redactproxy.py")):
         os.replace(os.path.join(ROOT, "redactproxy.py"), prev)
     for f in ("redactproxy.py", "frsman.py", "test_ordering.py", "test_failover_guard.py",
-              "test_compaction.py", "smoke.py", "agentic-probe.py", "aa-fetch.py"):
+              "test_compaction.py", "smoke.py", "agentic-probe.py"):
         src = os.path.join(flat, f)
         if os.path.isfile(src):
             os.replace(src, os.path.join(ROOT, f))

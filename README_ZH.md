@@ -69,7 +69,7 @@ FreeInference等。模型ID包含其来源信息：
     frs check                    可更新性：以提交为准（绝不用标签）
     frs update [--force]         门控安装，带回滚
     frs uninstall [--purge-keys]
-    frs agentic | aa --refresh   工具调用探针；AA 指数拉取
+    frs agentic                  工具调用探针
 
 Windows：同一表面位于堆栈文件夹中的 `frsman.py` 位置
 （status、health、check --json、update --force、uninstall）。macOS：当某个组件
@@ -105,9 +105,7 @@ carrier 和部署手册来自
 (MIT)，带有一层内嵌覆盖——包含网关修复和声明的上下文
 暴露功能，而上游版本均不具备。Gemini 桥接器是
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT)。 智能指数得分来自
-[Artificial Analysis](https://artificialanalysis.ai/), 需注明
-来源。由
+(MIT)。由
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 在
 人工指导下构建和维护。
 

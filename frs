@@ -223,7 +223,7 @@ install_carrier() {
     mkdir -p "$CARRIER_DIR/scripts"; cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/"; }
   cp "$CACHE/src/stack/test_ordering.py" "$CARRIER_DIR/" 2>/dev/null || true
   cp "$CACHE/src/stack/test_failover_guard.py" "$CARRIER_DIR/" 2>/dev/null || true
-  cp "$CACHE/src/stack/agentic-probe.py" "$CACHE/src/stack/aa-fetch.py" "$CARRIER_DIR/" 2>/dev/null || true
+  cp "$CACHE/src/stack/agentic-probe.py" "$CARRIER_DIR/" 2>/dev/null || true
   # per-machine configs are never clobbered by a reinstall: rules.json
   # carries personal identity patterns (template ships that block EMPTY),
   # catalog.json carries hand-curated roster pins, routes.json carries the
@@ -424,7 +424,6 @@ WARNINGS
     DIRECT, before the catch-all) or the allowance is dead. `frs health`
     verifies this — look for "opencode egress: direct ISP IP".
   * Free lanes change without notice — 'frs health' is the contract.
-  * Scores: II is Artificial Analysis' methodology (attribution required);
     AG is self-measured here — the two are not comparable.
 
 QUICK START
@@ -1457,21 +1456,12 @@ cmd_agentic() {
   exec python3 "$script" --all
 }
 
-cmd_aa() {
-  [ "${1:-}" = "--refresh" ] || die "aa --refresh"
-  local script="$CARRIER_DIR/aa-fetch.py"
-  [ -f "$script" ] || script="$CACHE/src/stack/aa-fetch.py"
-  [ -f "$script" ] || die "aa-fetch.py not found — install first"
-  exec python3 "$script"
-}
-
 # ---------------------------------------------------------------- menu
 menu() {
   while true; do
     banner
     printf '\n'
     printf ' %s1%s) info        %s5%s) health      %s9%s)  agentic (tool-calling probe)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
-    printf ' %s2%s) install     %s6%s) keys        %s10%s) aa (AA index refresh)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf ' %s3%s) status      %s7%s) cookie      %s11%s) reinstall\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf ' %s4%s) modify      %s8%s) uninstall   %s 0%s)  quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf '\n%sselect a number · enter = install with defaults%s\n' "$C_DIM" "$C_X"
@@ -1508,7 +1498,6 @@ menu() {
       7) cmd_cookie ;;
       8) cmd_uninstall --keep-keys ;;
       9) cmd_agentic --all ;;
-      10) cmd_aa --refresh ;;
       11) cmd_reinstall --components carrier,opencode,gsb ;;
       0) exit 0 ;;
     esac
@@ -1533,7 +1522,6 @@ case "$cmd" in
   check) cmd_check "$@" ;;
   update) cmd_update "$@" ;;
   agentic) cmd_agentic "$@" ;;
-  aa) cmd_aa "$@" ;;
   *) die "unknown command: $cmd (try: frs info)" ;;
 esac
 [ "$FAILURES" -eq 0 ] || exit 1

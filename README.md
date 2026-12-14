@@ -69,7 +69,7 @@ the stack never truncates an answer that is still being written.
     frs check                    updateability, decided by commits (never tags)
     frs update [--force]         gated install with rollback
     frs uninstall [--purge-keys]
-    frs agentic | aa --refresh   the tool-calling probe; the AA index fetch
+    frs agentic                  the tool-calling probe
 
 Windows: the same surface lives in `frsman.py` in the stack folder
 (status, health, check --json, update --force, uninstall). macOS: a
@@ -106,9 +106,7 @@ The carrier and the deployment runbooks come from
 (MIT) with a vendored overlay — gate fixes and declared context
 exposure that upstream has neither. The Gemini bridge is
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT). Intelligence Index scores come from
-[Artificial Analysis](https://artificialanalysis.ai/), attribution
-required. Built and maintained with
+(MIT). Built and maintained with
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) under
 human direction.
 

@@ -444,7 +444,7 @@ def save_discovered():
     """Persist, pruning expired entries (Q6: the stale catalog no longer
     grows monotonically — anything older than DISCOVER_TTL is dropped).
     Merges with the on-disk ledger first: external writers (agentic-probe,
-    aa-fetch) add fields (agentic, aa_ii) between discovery passes, and a
+    the enrichment passes add fields (agentic) between discovery passes, and a
     blind memory-dump used to silently drop them (field-level merge, memory
     wins on conflicts)."""
     global DISCOVERED
@@ -471,7 +471,7 @@ def save_discovered():
     # threads never observe an empty/partial dict mid-save. Single in-process
     # writer (discovery_loop), so no mutation can land on an orphaned dict.
     # Q1: tmp + os.replace — a concurrent external read (agentic-probe,
-    # aa-fetch) can never see truncated JSON.
+    # the enrichment passes can never see truncated JSON.
     with _DISCOVER_LOCK:
         tmp = DISCOVER_PATH.with_suffix(".json.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
