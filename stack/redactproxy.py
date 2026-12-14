@@ -917,17 +917,18 @@ _AUDIT_LOCK = threading.Lock()
 _DISCOVER_LOCK = threading.Lock()
 
 
-def audit(upstream_path, hits, req_len, status, body=b"", attempt=1):
+def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model=""):
     """One JSONL line per ATTEMPT: ts, route+path, attempt index, rule hit
-    counts, sha256 of the scrubbed body actually sent, response status.
-    Never the content itself. Rotation + write under one lock (B3)."""
+    counts, sha256 of the scrubbed body actually sent, response status,
+    the model id (the per-model latency forensics). Never the content
+    itself. Rotation + write under one lock (B3)."""
     try:
         with _AUDIT_LOCK:
             if AUDIT_PATH.exists() and AUDIT_PATH.stat().st_size > 512 * 1024:
                 AUDIT_PATH.replace(AUDIT_PATH.with_suffix(".old.jsonl"))
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                    "upstream": upstream_path, "attempt": attempt, "hits": hits,
-                   "req_bytes": req_len, "status": status,
+                   "req_bytes": req_len, "status": status, "model": model,
                    "body_sha256": hashlib.sha256(body).hexdigest()}
             with open(AUDIT_PATH, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec) + "\n")
@@ -1047,11 +1048,11 @@ class Handler(BaseHTTPRequestHandler):
             attempt += 1
             if attempt > 1 and (not _lane_up(route) or time.monotonic() > deadline):
                 audit(f"{route}{rest}", {"skipped": "dead_lane_or_deadline"},
-                      0, 0, b"", attempt)
+                      0, 0, b"", attempt, model=mid)
                 continue  # skip known-dead lane / deadline hit while alternatives exist
             skip = _chain_skip(mid, attempt, req_has_tools, len(queue))
             if skip:
-                audit(f"{route}{rest}", {"skipped": skip}, 0, 0, b"", attempt)
+                audit(f"{route}{rest}", {"skipped": skip}, 0, 0, b"", attempt, model=mid)
                 continue
             send_obj = dict(obj) if (isinstance(obj, dict) and mid) else None
             if send_obj is not None and um:
@@ -1072,11 +1073,11 @@ class Handler(BaseHTTPRequestHandler):
                         # that the answering model is not the requested one
                         rhdrs["X-Redact-Failover"] = f"{primary_mid} -> {mid or route}"
                     self._relay(status, payload, rhdrs)
-                    audit(route + rest, hits, len(b2), status, b2, attempt)
+                    audit(route + rest, hits, len(b2), status, b2, attempt, model=mid)
                     last_status, last_err = status, None
                     break
             except urllib.error.HTTPError as e:
-                audit(route + rest, hits, len(b2), e.code, b2, attempt)
+                audit(route + rest, hits, len(b2), e.code, b2, attempt, model=mid)
                 if e.code == 400 and isinstance(mid, str) and route not in retried_400:
                     retried_400.add(route)
                     queue.insert(idx, (mid, route, um))   # same lane once more
@@ -1089,7 +1090,7 @@ class Handler(BaseHTTPRequestHandler):
                 last_status, last_err = e.code, str(e)
                 continue  # fail over
             except Exception as e:
-                audit(route + rest, hits, len(b2), 502, b2, attempt)
+                audit(route + rest, hits, len(b2), 502, b2, attempt, model=mid)
                 last_status, last_err = 502, str(e)
                 if mid:
                     HEALTH[route] = (False, time.monotonic())
@@ -1100,7 +1101,7 @@ class Handler(BaseHTTPRequestHandler):
                     f"(last: {last_status} {last_err})",
                     "type": "redactproxy_upstream_error"}}).encode()
             self._relay(502, msg, {"Content-Type": "application/json"})
-            audit(route_name + rest, hits, len(body), 502, body)
+            audit(route_name + rest, hits, len(body), 502, body, model=mid)
 
     def _relay(self, status, payload, headers):
         self.send_response(status)
