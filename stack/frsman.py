@@ -514,11 +514,12 @@ def cmd_uninstall(args):
         for t in ("frs-carrier", "frs-gsb"):
             subprocess.run(["launchctl", "bootout", "%s/%s" % (_gui_domain(), _launch_label(t))],
                            capture_output=True)
-        import os.path
         for plist in LAUNCH_PLIST.values():
             pf = os.path.join(HOME, "Library", "LaunchAgents", plist)
             if os.path.isfile(pf):
                 os.remove(pf)
+    import time as _time
+    stamp = str(int(_time.time()))
     if os.path.isfile(ENVF):
         kb = os.path.join(HOME, ".frs-keys-backup-" + stamp)
         import shutil as _sh
