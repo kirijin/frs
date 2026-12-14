@@ -1425,7 +1425,8 @@ cmd_update() { # apply updates to policy subjects; --force re-stages the carrier
   case "$0" in
     */.local/bin/frs)
       if [ -f "$CACHE/src/frs" ] && ! cmp -s "$CACHE/src/frs" "$0"; then
-        cp "$CACHE/src/frs" "$0" 2>/dev/null && ok "manager self-updated from the fetched tree"
+        cp "$CACHE/src/frs" "$0.tmp" 2>/dev/null && mv "$0.tmp" "$0" \
+        && ok "manager self-updated from the fetched tree"
       fi ;;
     *)
       [ -f "$CACHE/src/frs" ] && ! cmp -s "$CACHE/src/frs" "$0" \
