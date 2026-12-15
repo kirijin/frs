@@ -45,7 +45,7 @@ if not _default_rules.exists():
         _default_rules = _alt
 REDRULES = os.environ.get("REDRULES", str(_default_rules))
 FIXDIR = pathlib.Path.home() / ".redact-proxy" / ".scrub-fixtures"
-FIXDIR.mkdir(exist_ok=True)
+FIXDIR.mkdir(parents=True, exist_ok=True)   # .redact-proxy may not exist (CI)
 
 RUNNER = r'''
 import hashlib, json, os, pathlib, random, re, string, sys, uuid as _u
