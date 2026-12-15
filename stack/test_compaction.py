@@ -102,7 +102,11 @@ def run_case(td, extra_env=None):
     env = dict(os.environ)
     for k, fn in base.items():
         env[k] = str(pathlib.Path(td) / fn)
-    env["REDSRC"] = str(pathlib.Path.home() / ".redact-proxy")
+    # the child imports the module under test from the SAME source the
+    # parent was pointed at (REDSRC) - a hardcoded deployed-copy path
+    # breaks the suite on any box without the deployment (CI, 2026-12-15)
+    env["REDSRC"] = os.environ.get("REDSRC",
+                                   str(pathlib.Path.home() / ".redact-proxy"))
     env.setdefault("REDACT_LISTEN", "127.0.0.1:8399")
     env.setdefault("REDACT_UPSTREAM", "https://upstream.invalid")
     env.update(FIXTURE_ENV)

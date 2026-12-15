@@ -35,8 +35,15 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parent
 REDSRC = os.environ.get("REDSRC", str(pathlib.Path.home() / ".redact-proxy"))
-REDRULES = os.environ.get("REDRULES",
-                          str(pathlib.Path(REDSRC) / "rules.json"))
+# layout-aware default: the deployed dir is flat, the repo checkout keeps
+# rules under templates/ - whichever exists wins (CI points REDSRC at the
+# checkout and sets no REDRULES)
+_default_rules = pathlib.Path(REDSRC) / "rules.json"
+if not _default_rules.exists():
+    _alt = pathlib.Path(REDSRC) / "templates" / "rules.json"
+    if _alt.exists():
+        _default_rules = _alt
+REDRULES = os.environ.get("REDRULES", str(_default_rules))
 FIXDIR = pathlib.Path.home() / ".redact-proxy" / ".scrub-fixtures"
 FIXDIR.mkdir(exist_ok=True)
 
