@@ -147,18 +147,55 @@ Windows：同一表面位于堆栈文件夹中的 `frsman.py` 位置
     stack/ carrier、模板、冒烟测试、网关、探针、覆盖层
     deploy/ 平台安装程序（frs-win.ps1、frs-mac.sh）+ 部署方案
 
-## 致谢与传承
+<details>
+<summary><strong>致谢与传承</strong> — frs 借鉴、适配与构建的对象</summary>
+
+**传承**
 
 carrier 和部署手册来自
-[the-pool](https://github.com/[NAME]/the-pool). OpenCode 桥接器是
+[the-pool](https://github.com/[NAME]/the-pool)。
+
+**桥接器**
+
+OpenCode 桥接器是
 [azrinaldi/opencode-free-bridge](https://github.com/azrinaldi/opencode-free-bridge)
-(MIT)，带有一层内嵌覆盖——包含网关修复和声明的上下文
-暴露功能，而上游版本均不具备。Gemini 桥接器是
+(MIT)，带有一层内嵌覆盖——包含网关修复和声明的上下文暴露功能，
+而上游版本均不具备。Gemini 桥接器是
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT)。上下文精简层由我们自行构建，灵感来自
-[RTK](https://github.com/rtk-ai/rtk) 系列的令牌精简工具。由
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) 在
+(MIT)。
+
+**隐私与脱敏技术**
+
+脱敏器的设计借鉴了开放隐私工程生态，借鉴对象一一列明：
+
+- **Microsoft Presidio** —— 带编号的假名（`[IP-1]`、`[UUID-2]`：
+  按值稳定的标识符，使不同实体保持可区分）遵循 Presidio 的
+  伪名化设计；"先匿名化、后还原"的算子配对是客户端 map
+  端点的设计原型。"以构造代替检测"的立场同样源于此。
+- **secrets-patterns-db**
+  ([mazen160/secrets-patterns-db](https://github.com/mazen160/secrets-patterns-db))
+  —— `stack/templates/key_shapes.json` 背后的凭据形态目录：
+  1600+ 条经 ReDoS 测试、带置信度标注的正则，经 curated 前缀
+  门控筛选导入。CC BY-SA 4.0；源自 Trufflehog 的子集为 AGPL，
+  与 frs 的 AGPL-3 兼容。
+- **LiteLLM guardrails** —— 按类别划分脱敏范围（实体类别按
+  profile 切换、pre-call/post-call 模式）的模型，即脱敏
+  profile 设计所遵循的范式。
+- **金丝雀标记** —— `frs health` 中的泄漏检测金丝雀借鉴了
+  canary-token 实践；Dragos 2026 年的研究（约 200 万条携带
+  金丝雀的提示词）将其在 AI 服务上规模化验证。
+
+**上下文精简**
+
+上下文精简层由我们自行构建，灵感来自
+[RTK](https://github.com/rtk-ai/rtk) 系列的令牌精简工具。
+
+**构建工具**
+
+由 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 在
 人工指导下构建和维护。
+
+</details>
 
 ## 许可协议
 

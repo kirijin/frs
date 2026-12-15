@@ -10,7 +10,8 @@ Free AI models are scattered across a dozen providers, each with its
 own account, key and endpoint — and every request leaks who you are.
 frs is one small service on your own computer that speaks the OpenAI
 protocol: point any tool at it and you get a fleet of free models,
-discovered automatically, honestly labeled, with *failover* that
+discovered automatically, labeled with their provenance, with
+*failover* that
 **never** shrinks your session's context window. The proxy scrubs
 usernames, home paths, hostnames and git identity into stable
 placeholders — upstream caching keeps working.
@@ -154,18 +155,59 @@ drifts (a marker file when headless).
     stack/       the carrier, templates, smoke, gates, probes, overlays
     deploy/      platform installers (frs-win.ps1, frs-mac.sh) + plans
 
-## Credits & lineage
+<details>
+<summary><strong>Credits & lineage</strong> — what frs borrows, adapts and builds on</summary>
+
+**Lineage**
 
 The carrier and the deployment runbooks come from
-[the-pool](https://github.com/[NAME]/the-pool). The OpenCode bridge is
+[the-pool](https://github.com/[NAME]/the-pool).
+
+**Bridges**
+
+The OpenCode bridge is
 [azrinaldi/opencode-free-bridge](https://github.com/azrinaldi/opencode-free-bridge)
-(MIT) with a vendored overlay — gate fixes and declared context
-exposure that upstream has neither. The Gemini bridge is
+(MIT) with a vendored overlay — gate fixes and declared context exposure
+that upstream has neither. The Gemini bridge is
 [azrinaldi/gemini-stealth-bridge](https://github.com/azrinaldi/gemini-stealth-bridge)
-(MIT). The headroom-compaction layer is our own build, inspired by
-the [RTK](https://github.com/rtk-ai/rtk) line of token-reduction tools. Built and maintained with
+(MIT).
+
+**Privacy & redaction techniques**
+
+The scrubber's design borrows from the open privacy-engineering
+ecosystem, with the borrowings named:
+
+- **Microsoft Presidio** — the numbered pseudonyms (`[IP-1]`, `[UUID-2]`:
+  stable per-value identifiers so distinct entities stay distinguishable)
+  follow Presidio's pseudonymization design, and the
+  anonymize-then-restore operator pairing is what the client-side map
+  endpoint is modeled on. The by-construction-over-detection stance is
+  Presidio's too.
+- **secrets-patterns-db**
+  ([mazen160/secrets-patterns-db](https://github.com/mazen160/secrets-patterns-db))
+  — the credential-shape catalog behind `stack/templates/key_shapes.json`:
+  1600+ ReDoS-tested, confidence-tagged regexes, imported through a
+  curated prefix-gated filter. CC BY-SA 4.0; the Trufflehog-derived
+  subset is AGPL, matching frs's AGPL-3.
+- **LiteLLM guardrails** — the per-class redaction scope model (entity
+  classes toggled per profile, pre-call/post-call modes) that the
+  redaction-profile design follows.
+- **Canary tokens** — the leak-detection canaries in `frs health` borrow
+  the canary-token practice, applied to AI services at field scale by
+  Dragos's 2026 study of ~2M canary-bearing prompts.
+
+**Compaction**
+
+The headroom-compaction layer is our own build, inspired by the
+[RTK](https://github.com/rtk-ai/rtk) line of token-reduction tools.
+
+**Built with**
+
+Built and maintained with
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) under
 human direction.
+
+</details>
 
 ## License
 
