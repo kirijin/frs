@@ -337,9 +337,18 @@ def main():
                     disc_changed = True
                     print(f"  ledger {mid}: ctx={floor}")
         if cat_changed:
-            json.dump(cat, open(CATALOG, "w", encoding="utf-8"), indent=2)
+            # atomic: a crash mid-write must never truncate the LIVE
+            # catalog (an empty/truncated catalog = empty fleet at the
+            # next carrier start; same tmp+replace discipline as the
+            # discovered.json write below)
+            cat_tmp = CATALOG.with_suffix(".json.tmp")
+            with open(cat_tmp, "w", encoding="utf-8") as f:
+                json.dump(cat, f, indent=2)
+            os.replace(cat_tmp, CATALOG)
             print(f"  catalog.json updated (restart redact-proxy to serve)")
         if disc_changed:
+            # atomic write, NO carrier lock: self-heals via the carrier's
+            # disk-first save_discovered() merge
             tmp = DISCOVERED.with_suffix(".json.tmp")
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(disc, f, indent=1)

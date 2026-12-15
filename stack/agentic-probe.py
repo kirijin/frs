@@ -207,6 +207,8 @@ def main():
         results[route] = (ag if tools_supported else None, notes, tools_supported)
         print(f"  {'MEAS' if tools_supported else 'NOSUP'} {route:<12} AG={ag if tools_supported else '—':<3} {' '.join(notes)}")
 
+    # atomic write, NO carrier lock: the carrier's save_discovered()
+    # merges disk-first, so a concurrent discovery pass self-heals
     tmp = DISCOVERED.with_suffix(".json.tmp")   # Q1: atomic ledger write
     tmp.write_text(json.dumps(ledger, indent=1), encoding="utf-8")
     os.replace(tmp, DISCOVERED)

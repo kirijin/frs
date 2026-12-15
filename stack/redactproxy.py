@@ -635,6 +635,11 @@ FAILOVER_STATUSES = {401, 403, 408, 429, 500, 502, 503, 504}
 # never hops, because its lane cannot serve it anyway). Only successful
 # listings count; a fetch error is no evidence and never prunes.
 PRUNE_MISS_LIMIT = int(os.environ.get("REDACT_PRUNE_MISSES", "2"))
+# upstream response caps: a hostile or broken lane must not be able to
+# OOM the carrier through an unbounded read() (2026-12-15 BMad audit T3).
+# 64MB covers any legitimate completion; error bodies are capped tighter.
+MAX_RESPONSE_BYTES = int(os.environ.get("REDACT_MAX_RESPONSE", "67108864"))
+MAX_ERROR_BYTES = 1 << 20
 PRUNE_STATE_PATH = Path(os.environ.get("REDACT_PRUNE_STATE",
                                        HERE / "prune_state.json"))
 PRUNED_ACTIVE = set()   # mids currently suppressed (rebuilt atomically on save)
@@ -1386,7 +1391,19 @@ class Handler(BaseHTTPRequestHandler):
                 req.add_header(k, v)
             try:
                 with urllib.request.urlopen(req, timeout=300) as resp:
-                    payload = resp.read()
+                    payload = resp.read(MAX_RESPONSE_BYTES + 1)
+                    if len(payload) > MAX_RESPONSE_BYTES:
+                        print("redactproxy: lane response exceeded "
+                              f"{MAX_RESPONSE_BYTES} bytes - refused "
+                              "(named over-limit, not a crash)", flush=True)
+                        msg = json.dumps({"error": {"message":
+                            "redactproxy: upstream response exceeded the "
+                            f"{MAX_RESPONSE_BYTES // (1 << 20)}MB safety cap",
+                            "type": "redactproxy_response_too_large"}}).encode()
+                        self._relay(502, msg, {"Content-Type": "application/json"})
+                        audit(route + rest, {"over_limit": 1}, len(b2), 502,
+                              b2, attempt, model=mid)
+                        return
                     status = resp.status
                     if not carries_canary:
                         hit = scan_canaries(payload)
@@ -1410,7 +1427,7 @@ class Handler(BaseHTTPRequestHandler):
                     last_status, last_err = e.code, str(e)
                     continue
                 if e.code not in FAILOVER_STATUSES and e.code != 400:
-                    err_body = e.read()
+                    err_body = e.read(MAX_ERROR_BYTES)
                     if not carries_canary:
                         hit = scan_canaries(err_body)
                         if hit:

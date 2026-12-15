@@ -159,13 +159,6 @@ def api_json(url):
         return json.loads(body), None
     except Exception:
         return None, "unparseable response from the update server"
-    st, body = http(url, timeout=30, headers={"Accept": "application/vnd.github+json"})
-    if st != 200:
-        return None
-    try:
-        return json.loads(body)
-    except Exception:
-        return None
 
 
 def _semver_key(tag):
@@ -381,8 +374,32 @@ def cmd_check(as_json=False):
     return 0
 
 
+def _manifest(root=None):
+    """The single-source gate/file lists (stack/manifest.json). Prefers the
+    STAGED manifest (gates for the new code), falls back to the live one,
+    then to the baked-in defaults rather than gating on nothing."""
+    default = {"gates": ["test_ordering.py", "test_failover_guard.py",
+                         "test_compaction.py", "test_agents.py", "test_scrub.py"],
+               "runtime_files": ["redactproxy.py", "frsman.py", "smoke.py",
+                                 "agentic-probe.py", "agents.py"],
+               "templates": ["catalog.json", "routes.json", "rules.json",
+                             "key_shapes.json"]}
+    candidates = []
+    if root:
+        candidates.append(os.path.join(root, "manifest.json"))
+    candidates.append(os.path.join(ROOT, "manifest.json"))
+    for mpath in candidates:
+        try:
+            with open(mpath, encoding="utf-8") as f:
+                m = json.load(f)
+            if isinstance(m.get("gates"), list) and isinstance(m.get("runtime_files"), list):
+                return {**default, **{k: v for k, v in m.items() if k in default}}
+        except (OSError, ValueError):
+            continue
+    return default
+
 def run_gates(root):
-    """The portable gate subset, against a staged root."""
+    """The gate battery against a staged root (the manifest gate list)."""
     import py_compile
     for f in ("redactproxy.py",):
         try:
@@ -391,9 +408,10 @@ def run_gates(root):
             print("gate FAIL: staged proxy does not compile:", str(e)[:120])
             return False
     ok = True
-    for t in ("test_ordering.py", "test_failover_guard.py", "test_compaction.py"):
+    for t in _manifest()["gates"]:
         tf = os.path.join(root, t)
         if not os.path.isfile(tf):
+            print("gate SKIP: %s absent from the stage" % t)
             continue
         env = dict(os.environ, REDSRC=root)
         r = subprocess.run([sys.executable, tf], capture_output=True, text=True, env=env)
@@ -462,15 +480,17 @@ def cmd_update(args):
     # flat-stage exactly like the installer does (the repo tree nests under
     # stack/; the runtime is flat) - the gates and the swap need that layout
     import shutil, tempfile
+    m = _manifest(stage)
     flat = tempfile.mkdtemp(prefix="frs-flat-")
     missing = []
-    for f in ("redactproxy.py", "frsman.py", "test_ordering.py",
-              "test_failover_guard.py", "test_compaction.py", "smoke.py",
-              "agentic-probe.py", "agents.py"):
+    for f in m["runtime_files"] + m["test_files"]:
         src = os.path.join(stage, "stack", f)
         if os.path.isfile(src):
             shutil.copy(src, os.path.join(flat, f))
-    for f in ("catalog.json", "routes.json", "rules.json"):
+    if os.path.isfile(os.path.join(stage, "manifest.json")):
+        shutil.copy(os.path.join(stage, "manifest.json"),
+                    os.path.join(flat, "manifest.json"))
+    for f in m["templates"]:
         src = os.path.join(stage, "stack", "templates", f)
         if os.path.isfile(src):
             shutil.copy(src, os.path.join(flat, f))
@@ -486,15 +506,33 @@ def cmd_update(args):
     prev = os.path.join(ROOT, "redactproxy.py.prev")
     if os.path.isfile(os.path.join(ROOT, "redactproxy.py")):
         os.replace(os.path.join(ROOT, "redactproxy.py"), prev)
-    for f in ("redactproxy.py", "frsman.py", "test_ordering.py", "test_failover_guard.py",
-              "test_compaction.py", "smoke.py", "agentic-probe.py", "agents.py"):
+    for f in m["runtime_files"] + m["test_files"]:
         src = os.path.join(flat, f)
         if os.path.isfile(src):
             os.replace(src, os.path.join(ROOT, f))
-    for f in ("catalog.json", "routes.json"):
+    if os.path.isfile(os.path.join(flat, "manifest.json")):
+        os.replace(os.path.join(flat, "manifest.json"),
+                   os.path.join(ROOT, "manifest.json"))
+    for f in m["templates"]:
         dst = os.path.join(ROOT, f)
-        if os.path.isfile(os.path.join(flat, f)) and not os.path.isfile(dst):
-            os.replace(os.path.join(flat, f), dst)   # virgin-only: never clobber live configs
+        src = os.path.join(flat, f)
+        if not os.path.isfile(src):
+            continue
+        if f == "rules.json" and os.path.isfile(dst):
+            # the machine's exact identity facts are LOCAL (values never
+            # shipped) - merge: live exact wins, shapes/_doc update
+            live = json.load(open(dst, encoding="utf-8"))
+            newr = json.load(open(src, encoding="utf-8"))
+            merged_exact = {**newr.get("exact", {}), **live.get("exact", {})}
+            newr["exact"] = merged_exact
+            rtmp = dst + ".tmp"
+            open(rtmp, "w", encoding="utf-8").write(
+                json.dumps(newr, indent=2, ensure_ascii=False) + "\n")
+            os.replace(rtmp, dst)
+        elif f == "key_shapes.json":
+            os.replace(src, dst)      # generated file: always refresh
+        elif not os.path.isfile(dst):
+            os.replace(src, dst)      # virgin-only: never clobber live configs
     if IS_WIN or IS_MAC:
         print(task_cycle("frs-carrier"))
     else:

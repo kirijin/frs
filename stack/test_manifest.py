@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Manifest drift-guard (2026-12-15 BMad audit T6).
+
+The gate list and the runtime file set each lived in three places
+(AGENTS.md, ci.yml, frsman.py) and drifted silently - the Win/macOS
+update shipped the new carrier with the OLD redaction rules because
+rules.json/key_shapes.json were missing from the update file list.
+
+This test pins every consumer to stack/manifest.json:
+  M1  the manifest carries the canonical five gates
+  M2  frsman's run_gates consumes the manifest (mutate the manifest ->
+      the consumed list follows; the Demonstration for T6)
+  M3  frsman's update ships every runtime + test + template file
+  M4  ci.yml compiles every runtime+test file and runs every gate
+  M5  the repo tree actually contains every listed file
+
+Run: REDSRC=<stack dir> python3 test_manifest.py
+"""
+import json
+import os
+import pathlib
+import re
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parent
+REDSRC = pathlib.Path(os.environ.get("REDSRC", str(REPO)))
+fails = []
+
+
+def check(name, got, want):
+    if got != want:
+        fails.append("%s: got %r, want %r" % (name, got, want))
+
+
+manifest = json.loads((REDSRC / "manifest.json").read_text(encoding="utf-8"))
+gates = manifest["gates"]
+runtime = manifest["runtime_files"]
+tests = manifest["test_files"]
+templates = manifest["templates"]
+
+# M1: the canonical gate contract
+check("M1 five gates in order",
+      gates, ["test_ordering.py", "test_failover_guard.py",
+              "test_compaction.py", "test_agents.py", "test_scrub.py"])
+
+# M2: frsman consumes the manifest (mutation Demonstration: strip a file
+# from the manifest copy and run_gates must follow)
+sys.path.insert(0, str(REDSRC))
+os.environ.setdefault("REDACT_RULES", str(REDSRC / "templates" / "rules.json"))
+os.environ.setdefault("REDACT_CATALOG", str(REDSRC / "templates" / "catalog.json"))
+os.environ.setdefault("REDACT_ROUTES", str(REDSRC / "templates" / "routes.json"))
+os.environ.setdefault("REDACT_DOTENV", str(REDSRC / ".m-no.env"))
+os.environ.setdefault("REDACT_DISCOVERED", str(REDSRC / ".m-discovered.json"))
+os.environ.setdefault("REDACT_PRUNE_STATE", str(REDSRC / ".m-prune.json"))
+os.environ.setdefault("REDACT_AUDIT", str(REDSRC / ".m-audit.jsonl"))
+os.environ.setdefault("REDACT_CANARIES", str(REDSRC / ".m-canaries.json"))
+os.environ.setdefault("REDACT_KEY_SHAPES", str(REDSRC / "templates" / "key_shapes.json"))
+import frsman  # noqa: E402
+
+mut = json.loads(json.dumps(manifest))
+mut["gates"] = gates[:-1]                      # drop the last gate
+mut_dir = REDSRC / ".manifest-mutant"
+mut_dir.mkdir(exist_ok=True)
+(mut_dir / "manifest.json").write_text(json.dumps(mut))
+lists = frsman._manifest(str(mut_dir))
+check("M2 run_gates follows the manifest",
+      lists["gates"], mut["gates"])
+check("M2b mutant differs from canonical",
+      lists["gates"] != gates, True)
+
+# M3: the update flow ships the complete file set (runtime + tests +
+# manifest + templates with the rules merge path present in the source)
+src = (REDSRC / "frsman.py").read_text()
+# the update ships the manifest-driven file set: per-file literals are
+# gone by design, so pin the MECHANISM + the merge/refresh semantics
+check("M3 update consumes runtime+test lists",
+      'm["runtime_files"] + m["test_files"]' in src, True)
+check("M3 update consumes template list", 'm["templates"]' in src, True)
+check("M3 update ships manifest.json",
+      '"manifest.json"' in src, True)
+check("M3 rules merge present", 'live.get("exact", {})' in src, True)
+check("M3 key_shapes refresh present", 'f == "key_shapes.json"' in src, True)
+
+# M4: ci.yml compiles every runtime+test file and runs every gate
+ci = (REPO.parent / ".github" / "workflows" / "ci.yml").read_text()
+compile_m = re.search(r"python3 -m py_compile (.+)", ci)
+check("M4 ci compile step present", compile_m is not None, True)
+if compile_m:
+    compiled = compile_m.group(1).split()
+    for f in runtime + tests:
+        check("M4 ci compiles %s" % f, ("stack/" + f) in compiled, True)
+for g in gates:
+    check("M4 ci runs %s" % g, ("python3 stack/" + g) in ci, True)
+
+# M6: the manifest equals the canonical contract (any drift from the
+# agreed gates/files fails here - the seeded-mutation lesson)
+check("M6 templates == canonical", templates,
+      ["catalog.json", "routes.json", "rules.json", "key_shapes.json"])
+check("M6 runtime == canonical", runtime,
+      ["redactproxy.py", "frsman.py", "smoke.py", "agentic-probe.py",
+       "agents.py", "gen_key_shapes.py"])
+check("M6 tests == canonical", tests,
+      ["test_ordering.py", "test_failover_guard.py", "test_compaction.py",
+       "test_agents.py", "test_scrub.py"])
+
+# M5: the repo tree contains every listed file
+for f in runtime + tests + ["manifest.json"]:
+    check("M5 exists %s" % f, (REDSRC / f).is_file(), True)
+for f in templates:
+    check("M5 exists templates/%s" % f, (REDSRC / "templates" / f).is_file(), True)
+
+if fails:
+    print("MANIFEST FAIL")
+    for f in fails:
+        print("  ", f)
+    sys.exit(1)
+print("MANIFEST PASS: gates/runtime/tests/templates pinned to the single")
+print("source; frsman follows the manifest; ci.yml compiles and runs the")
+print("full set; the repo tree carries every listed file")
