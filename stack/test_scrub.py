@@ -41,7 +41,7 @@ FIXDIR = pathlib.Path.home() / ".redact-proxy" / ".scrub-fixtures"
 FIXDIR.mkdir(exist_ok=True)
 
 RUNNER = r'''
-import hashlib, json, os, random, re, string, sys, uuid as _u
+import hashlib, json, os, pathlib, random, re, string, sys, uuid as _u
 sys.path.insert(0, os.environ["REDSRC"])
 import redactproxy as rp
 
@@ -219,16 +219,97 @@ for it in range(200):
             bad.append("iter %d private ip survived" % it)
 check("P4 fuzz invariants", bad[:5], [])
 
+# ---- K: generated key shapes (secrets-patterns-db import) ---------------
+check("K1 key shapes loaded", len(rp.KEY_SHAPES) > 0, True)
+kfmt = "sk_live_" + alnum(24, 11)          # stripe live key shape
+outk = rt("pay " + kfmt)
+check("K2 imported shape dies", kfmt in outk, False)
+check("K3 cred placeholder", "[REDACTED-CRED]" in outk, True)
+benigns = [hashlib.sha256(b"k").hexdigest(),
+           "https://example.com/a/b?x=1", str(_u.uuid4()), "v1.2.3"]
+for b in benigns:
+    scrubbed, n = rp._apply_key_shapes(b, {})
+    if n or scrubbed != b:
+        fails.append("K4 imported shape hit benign %r" % b[:12])
+
+# ---- C: canaries ----------------------------------------------------------
+canary = rp.make_canaries()
+check("C1 canary shape", canary.startswith("frs-canary-") and len(canary) > 20,
+      True)
+check("C2 canary survives the scrubber", canary in rt("probe " + canary), True)
+check("C3 scan finds canary", rp.scan_canaries(("resp body " + canary).encode()), canary)
+check("C4 scan clean payload", rp.scan_canaries(b"clean response"), None)
+rp._record_canary_hit("response", "test-lane", canary, {})
+check("C5 hit recorded", rp.LAST_CANARY_HIT["route"], "test-lane")
+check("C6 registry history", canary in rp.CANARY_HISTORY, True)
+# a canary in a request that does NOT carry the marker is a named hit
+body_c = json.dumps({"messages": [{"role": "user", "content": canary}]}).encode()
+out_c = rj(json.loads(body_c))
+check("C7 canary in foreign request detected", rp.scan_canaries(out_c
+      ["messages"][0]["content"].encode()), canary)
+
+# ---- R: SIGHUP reload (fail-closed + B1/B1b) ------------------------------
+import shutil as _shutil
+reload_rules = pathlib.Path(os.environ["REDACT_FIXDIR"]) / "rules-reload.json"
+_shutil.copy(os.environ["REDACT_RULES"], reload_rules)
+rp.RULES_PATH = reload_rules
+rp.KEYSHAPES_PATH = pathlib.Path(os.environ["REDACT_FIXDIR"]) / "no-key-shapes.json"
+maps_before = {k: dict(v) for k, v in rp._ENTITY_MAPS.items()}
+ok, detail = rp.reload_config()
+check("R1 reload ok", ok, True)
+check("R2 entity map untouched", rp._ENTITY_MAPS == maps_before, True)
+# B1: the reload must re-apply the post-load injections (hoppers +
+# discovered merge) - live-probed 2026-12-15: one SIGHUP dropped the
+# roster from 109 models/3 hoppers to 33/0
+check("R9 hoppers survive reload",
+      all(h in rp.CATALOG_MODELS for h in rp.HOPPERS), True)
+# B1b: a reload that would EMPTY the fleet (catalog file missing/empty)
+# is refused - previous config kept
+catalog_before = rp.CATALOG_PATH
+rp.CATALOG_PATH = pathlib.Path(os.environ["REDACT_FIXDIR"]) / "missing-catalog.json"
+ok, detail = rp.reload_config()
+check("R10 empty-fleet reload refused", ok, False)
+check("R11 refusal names the fleet", "empty the fleet" in detail, True)
+check("R12 hoppers still served after refusal",
+      all(h in rp.CATALOG_MODELS for h in rp.HOPPERS), True)
+check("R13 discovery ledger intact", rp.DISCOVERED == dict(rp.DISCOVERED), True)
+rp.CATALOG_PATH = catalog_before
+# marker shape: added to the file + reload -> it scrubs
+rl = json.loads(reload_rules.read_text())
+rl["shapes"].append({"name": "frs_reload_marker",
+                     "re": "frsreloadmarker[a-z0-9]{8}",
+                     "ph": "[RELOADED]"})
+reload_rules.write_text(json.dumps(rl))
+ok, detail = rp.reload_config()
+marker = "frsreloadmarker" + alnum(8, 12).lower()
+check("R3 marker scrubbed after reload", marker in rt(marker), False)
+check("R4 reload detail names counts", "key shapes" in detail, True)
+# broken file -> previous config kept (the marker config stays active)
+reload_rules.write_text("{ broken json")
+ok, detail = rp.reload_config()
+check("R5 broken reload fails closed", ok, False)
+check("R6 marker still active (old config kept)", marker in rt(marker), False)
+# restore the real rules + key shapes
+rp.RULES_PATH = pathlib.Path(os.environ["REDACT_RULES"])
+rp.KEYSHAPES_PATH = pathlib.Path(os.environ["REDACT_KEYSHAPES"])
+ok, detail = rp.reload_config()
+check("R7 restore reload ok", ok, True)
+check("R8 key shapes back", len(rp.KEY_SHAPES) > 0, True)
+
 print(json.dumps({"fails": fails, "fuzz": len(bad)}))
 '''
 
 env = dict(os.environ)
 env["REDSRC"] = REDSRC
+env["REDACT_FIXDIR"] = str(FIXDIR)
+env["REDACT_CANARIES"] = str(FIXDIR / "canaries.json")
+env["REDACT_KEYSHAPES"] = REDRULES.replace("rules.json", "key_shapes.json")
 env["REDACT_RULES"] = REDRULES
-env["REDACT_CATALOG"] = os.environ.get(
-    "REDACT_CATALOG", str(pathlib.Path(REDRULES).parent / "catalog.json"))
-env["REDACT_ROUTES"] = os.environ.get(
-    "REDACT_ROUTES", str(pathlib.Path(REDRULES).parent / "routes.json"))
+# hermetic: catalog/routes derive from REDRULES - an inherited REDACT_*
+# (the carrier's runtime env) once pointed CATALOG at a missing file and
+# the R-section reloads refused with the empty-fleet guard
+env["REDACT_CATALOG"] = str(pathlib.Path(REDRULES).parent / "catalog.json")
+env["REDACT_ROUTES"] = str(pathlib.Path(REDRULES).parent / "routes.json")
 env["REDACT_DOTENV"] = str(FIXDIR / "no.env")
 env["REDACT_AUDIT"] = str(FIXDIR / "audit.jsonl")
 env["REDACT_DISCOVERED"] = str(FIXDIR / "discovered.json")

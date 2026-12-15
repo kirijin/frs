@@ -111,9 +111,17 @@ def load_key_shapes():
     try:
         with open(KEYSHAPES_PATH, encoding="utf-8") as f:
             raw = json.load(f)
-        return [(s["prefix"], re.compile(s["re"]), s["name"])
-                for s in raw.get("key_shapes", [])]
-    except (OSError, ValueError, KeyError):
+        out = [(s["prefix"], re.compile(s["re"]), s["name"])
+               for s in raw.get("key_shapes", [])]
+        return out
+    except FileNotFoundError:
+        return []               # pre-1.3 install without the generated file
+    except (ValueError, KeyError, OSError) as e:
+        # a CORRUPT file silently narrowing credential redaction is a named
+        # alarm, never a silent fallback (2026-12-15 pre-production audit B2)
+        print("redactproxy: key_shapes.json unusable (%s) - imported "
+              "credential shapes DISABLED, hand rules still active" % e,
+              flush=True)
         return []
 
 
@@ -190,8 +198,8 @@ def make_canaries():
                           "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ",
                                               time.gmtime())}
                          for c in CANARY_HISTORY]}, indent=1))
+        os.chmod(tmp, 0o600)
         os.replace(tmp, CANARIES_PATH)
-        os.chmod(CANARIES_PATH, 0o600)
     except OSError:
         pass                    # canaries are best-effort; never break startup
     return CANARY
@@ -236,13 +244,44 @@ def reload_config():
          new_si, new_sp) = load_catalog()
     except Exception as e:
         return False, str(e)
+    if not new_models and CATALOG_MODELS:
+        # load_catalog returns an empty table for a MISSING or empty
+        # catalog file (its no-crash-at-startup design) - a reload that
+        # would empty the fleet is a broken state, not a configuration:
+        # keep the previous one (2026-12-15 pre-production audit, B1b).
+        return False, ("reload would empty the fleet (catalog file "
+                       "missing or empty?) - previous config kept")
     ROUTES = new_routes
     EXACT, SHAPES = new_exact, new_shapes
-    CATALOG_MODELS, ROUTE_KEYS = new_models, new_keys
-    DISCOVER_ROUTES, DISCOVER_FILTER = new_dr, new_df
-    CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS = new_ctx, new_si, new_sp
+    apply_catalog(new_models, new_keys, new_dr, new_df, new_ctx,
+                  new_si, new_sp)
     return True, "%d rules + %d key shapes, %d models" % (
         len(EXACT), len(KEY_SHAPES), len(CATALOG_MODELS))
+
+
+def apply_catalog(models, keys, dr, df, ctx, si, sp):
+    """Bind a freshly loaded catalog and re-apply EVERY module-level
+    post-load injection. Shared by startup and SIGHUP reload - the first
+    reload dropped the hoppers and the discovered-model merge (2026-12-15
+    pre-production audit B1, live-probed: roster 109/3 hoppers -> 33/0)
+    and corrupted prune accounting (the `mid in CATALOG_MODELS` dedup
+    guard stopped holding)."""
+    global CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER, \
+        CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS
+    CATALOG_MODELS = models
+    ROUTE_KEYS = keys
+    DISCOVER_ROUTES, DISCOVER_FILTER = dr, df
+    CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS = ctx, si, sp
+    for _h in HOPPERS:
+        CATALOG_MODELS[_h] = ("hop", _h)   # synthetic: route marker "hop"
+    # re-merge the live discovery ledger: load_catalog() returns only the
+    # curated table, and prune_route() relies on CATALOG_MODELS containing
+    # every discovered id (the dedup guard against double-counted misses)
+    for mid, entry in DISCOVERED.items():
+        route = entry.get("route") if isinstance(entry, dict) else entry
+        if route in ROUTES:
+            CATALOG_MODELS.setdefault(mid, (route, mid))
+    return len(CATALOG_MODELS)
 
 
 # Numbered entity placeholders (2026-12-15 scrub audit, D3): all uuids
@@ -575,8 +614,8 @@ DISCOVERED = {}   # auto-populated model id -> route (lower priority than catalo
 DISCOVER_PATH = Path(os.environ.get("REDACT_DISCOVERED", HERE / "discovered.json"))
 HOPPER_FLOORS = {"256K-hopper": 262144, "1M-hopper": 1048576}
 HOPPERS = tuple(HOPPER_FLOORS) + ("loose-hopper",)
-for _h in HOPPERS:
-    CATALOG_MODELS[_h] = ("hop", _h)   # synthetic: route marker "hop" -> [hop] tag
+apply_catalog(CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER,
+              CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS)
 HEALTH_INTERVAL = int(os.environ.get("REDACT_HEALTH_INTERVAL", "60"))
 DISCOVER_INTERVAL = int(os.environ.get("REDACT_DISCOVER_INTERVAL", "1800"))
 DISCOVER_TTL = int(os.environ.get("REDACT_DISCOVER_TTL", "604800"))
@@ -1213,7 +1252,7 @@ def _outbound_headers(client_headers, route, mid):
             out.append(("User-Agent", "redactproxy/1.0"))
             continue
         if lk == "cookie" or lk.startswith("x-forwarded-") \
-                or lk in ("forwarded", "x-real-ip"):
+                or lk in ("forwarded", "x-real-ip", "x-frs-canary"):
             continue
         if lk == "authorization":
             # the lane key wins whenever configured - an auth-less local client
@@ -1371,7 +1410,12 @@ class Handler(BaseHTTPRequestHandler):
                     last_status, last_err = e.code, str(e)
                     continue
                 if e.code not in FAILOVER_STATUSES and e.code != 400:
-                    self._relay(e.code, e.read(), dict(e.headers))
+                    err_body = e.read()
+                    if not carries_canary:
+                        hit = scan_canaries(err_body)
+                        if hit:
+                            _record_canary_hit("response", route, hit, hits)
+                    self._relay(e.code, err_body, dict(e.headers))
                     return
                 last_status, last_err = e.code, str(e)
                 continue  # fail over

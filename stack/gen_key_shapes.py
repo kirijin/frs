@@ -13,7 +13,7 @@ import is PREFIX-GATED):
   - compiles under Python re (mid-expression inline flags, atomic and
     possessive constructs are skipped — fail-closed curation)
   - <= 200 chars (compile/match cost)
-  - MUST start with a distinctive LITERAL prefix of >= 4 characters: the
+  - MUST start with a distinctive LITERAL prefix of >= PREFIX_MIN characters: the
     carrier gates each pattern behind a str.find on that prefix, so the
     regex only runs when its literal lead-in is present in the string.
     Case-insensitive (?i)-prefixed patterns are dropped (the gate is
@@ -25,7 +25,7 @@ import is PREFIX-GATED):
   - benign-corpus guard: a candidate matching a sha-1/sha-256, UUID,
     plain URL, IP, version, date, prose or PATH value is dropped — the
     D2 lesson (broad matchers destroy working ability)
-  - deduped by regex text, sorted deterministically, capped at 150
+  - deduped by regex text, sorted deterministically, capped at CAP
 
 Runtime contract: the carrier holds [(prefix, compiled, name)] and runs
 a pattern only after its literal prefix is found in the string.
