@@ -1583,18 +1583,19 @@ menu() {
   while true; do
     banner
     printf '\n'
-    printf ' %s1%s) info        %s5%s) health      %s9%s)  agentic (tool-calling probe)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
-    printf ' %s3%s) status      %s7%s) cookie      %s11%s) reinstall\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
-    printf ' %s4%s) modify      %s8%s) uninstall   %s 0%s)  quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s1%s) install     %s5%s) health     %s9%s) agentic (probe)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s2%s) info        %s6%s) keys       %s10%s) reinstall\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s3%s) status      %s7%s) cookie     %s q%s) quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s4%s) modify      %s8%s) uninstall\n' "$C_B" "$C_X" "$C_B" "$C_X"
     printf '\n%sselect a number · enter = install with defaults%s\n' "$C_DIM" "$C_X"
     printf 'Choice: '
     local ch; read -r ch 2>/dev/null </dev/tty || { say "(no tty — use: frs <command>)"; exit 0; }
     case "$ch" in
-      1) cmd_info ;;
-      2) read -r -p "components [carrier,opencode,gsb]: " c </dev/tty
+      1) read -r -p "components [carrier,opencode,gsb]: " c </dev/tty
          read -r -p "agents to integrate [none]: " a </dev/tty
          if [ -n "$a" ]; then cmd_install --components "${c:-carrier,opencode,gsb}" --agents "$a"
          else cmd_install --components "${c:-carrier,opencode,gsb}"; fi ;;
+      2) cmd_info ;;
       3) cmd_status ;;
       4) cmd_modify ;;
       5) cmd_health ;;
@@ -1603,7 +1604,7 @@ menu() {
           printf '\n%s-- keys manager --%s\n' "$C_B" "$C_X"
           printf ' 1) list (lane coverage)   4) import from a file\n'
           printf ' 2) add KEY=VALUE          5) scan common env locations\n'
-          printf ' 3) remove NAME            0) back\n'
+          printf ' 3) remove NAME            q) back\n'
           printf 'Choice: '
           local kch=""
           read -r kch </dev/tty 2>/dev/null || { say "(no tty)"; break; }
@@ -1613,14 +1614,16 @@ menu() {
             3) printf 'KEY to remove: '; read -r kn </dev/tty; [ -n "$kn" ] && cmd_keys remove "$kn" ;;
             4) printf 'file path: '; read -r kf </dev/tty; [ -n "$kf" ] && cmd_keys import "$kf" ;;
             5) cmd_keys import ;;
-            0|"") break ;;
-            *) say "  0-5 only" ;;
+            q|"") break ;;
+            *) say "  1-5 or q only" ;;
           esac
         done ;;
       7) cmd_cookie ;;
       8) cmd_uninstall ;;
-      11) cmd_reinstall --components carrier,opencode,gsb ;;
-      0) exit 0 ;;
+      9) cmd_agentic ;;
+      10) cmd_reinstall --components carrier,opencode,gsb ;;
+      q) exit 0 ;;
+      "") cmd_install --components carrier,opencode,gsb ;;
     esac
   done
 }

@@ -25,6 +25,7 @@ This module is data-driven: registering a new agent = adding a row.
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -238,9 +239,17 @@ def _parse_ok(path, fmt):
         except Exception as e:
             return False, "toml broken: %s" % e
     if fmt == "yaml":
-        if M0 in t and M1 in t:
-            return True, "markers ok"
-        return False, "markers missing"
+        if M0 not in t or M1 not in t:
+            return False, "markers missing"
+        seen = set()
+        for line in t.splitlines():
+            k = _toplevel_key(line)
+            if k:
+                if k in seen:
+                    return False, ("yaml broken: duplicate top-level key"
+                                   " %r" % k)
+                seen.add(k)
+        return True, "markers ok"
     return False, "unknown format"
 
 
@@ -257,14 +266,56 @@ def _remove_block(text):
     return "\n".join(out) + "\n", True
 
 
-def _upsert_block(path, block):
+def _toplevel_key(line):
+    """The bare column-0 yaml mapping key of `line`, else None.
+    Comments (#), list items (-) and indented lines are not keys."""
+    if not line or line[0] in (" ", "\t", "#", "-"):
+        return None
+    m = re.match(r"^([A-Za-z_][A-Za-z0-9_.-]*)\s*:(\s|$)", line)
+    return m.group(1) if m else None
+
+
+def _compose_block(base, block, fmt):
+    """The full marked-block text for the cleaned config `base`.
+    yaml only: when the block's first line names a top-level key that
+    ALREADY exists bare at column 0 (e.g. `providers:`), the marked body
+    is merged INTO that section instead of appending a duplicate top-level
+    key at EOF (the appendage bug: two `providers:` keys break the file).
+    Markers stay at column 0 - yaml ignores comment indentation, and
+    _remove_block matches the exact marker lines wherever they sit."""
+    lines = block.rstrip("\n").split("\n")
+    body = lines[1:]
+    m = re.match(r"^([A-Za-z_][A-Za-z0-9_.-]*)\s*:\s*$", lines[0]) if lines else None
+    key = m.group(1) if m else None
+    src = base.split("\n") if base.strip() else []
+    if fmt == "yaml" and key and body and src:
+        hits = [i for i, l in enumerate(src)
+                if re.fullmatch(re.escape(key) + r"\s*:(\s*#.*)?", l)]
+        if hits:
+            if any(l == body[0] for l in src):
+                # hand-registered entry (same first body line outside our
+                # markers) - return the file untouched, never append a
+                # duplicate `key:` at EOF
+                return base + "\n"
+            i = hits[0]
+            j = i + 1
+            # the section runs to the first col-0 non-comment line
+            while j < len(src) and not (src[j] and src[j][0] not in
+                                        (" ", "\t", "#")):
+                j += 1
+            return "\n".join(src[:j] + [M0] + body + [M1] + src[j:]) + "\n"
+    new = (base + "\n\n" if base.strip() else "") \
+        + M0 + "\n" + block.rstrip("\n") + "\n" + M1 + "\n"
+    return new
+
+
+def _upsert_block(path, block, fmt="yaml"):
     """Append or replace the marked block. Returns (changed, backup)."""
     p = pathlib.Path(path)
     backup = None
     src = p.read_text(encoding="utf-8") if p.exists() else ""
     cleaned, had = _remove_block(src)
-    new = cleaned.rstrip("\n")
-    new = (new + "\n\n" if new.strip() else "") + M0 + "\n" + block.rstrip("\n") + "\n" + M1 + "\n"
+    new = _compose_block(cleaned.rstrip("\n"), block, fmt)
     if new != src:
         if p.exists():
             backup = "%s.frs-backup-%d" % (path, int(time.time()))
@@ -312,7 +363,7 @@ def _apply(entry, roster_hint):
     block = entry["block"] % CARRIER if "%s" in entry.get("block", "") \
         else entry.get("block", "")
     if fmt in ("yaml", "toml"):
-        changed, backup = _upsert_block(path, block)
+        changed, backup = _upsert_block(path, block, fmt=fmt)
     elif fmt == "json":
         pk = entry.get("provider_key", PROVIDER_ID)
         prov = json.loads(json.dumps(entry["provider"]))  # deep copy
