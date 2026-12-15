@@ -1,5 +1,5 @@
 {
-  "_doc": "Redaction rules for redactproxy. exact: literal tokens (word-boundary, case-insensitive optional). shapes: regex -> replacement, applied in order (more specific first). Runtime facts (home path, hostname, whoami, kernel, distro, interface IPs, git identity) are computed per machine at startup and always redacted. Deterministic: same input -> same output. exact = per-machine identity facts (your name/handle/email) — add them in your LOCAL rules.json, never commit them: the pool template ships empty. redactproxy.py runtime_rules() additionally scrubs the host's git identity (user.name/user.email) dynamically.",
+  "_doc": "Redaction rules for redactproxy. exact: literal tokens (word-boundary, case-insensitive optional). shapes: regex -> replacement, applied in order (more specific first). Runtime facts (home path, hostname, whoami, kernel, distro, interface IPs, git identity) are computed per machine at startup and always redacted. Deterministic: same input -> same output. exact = per-machine identity facts (your name/handle/email) - add them in your LOCAL rules.json, never commit them: the pool template ships empty. redactproxy.py runtime_rules() additionally scrubs the host's git identity dynamically. numbered: true -> the placeholder gains a per-boot stable index per distinct value ([IP-1], [IP-2]) so distinct entities stay distinguishable to the model; the map is capped and falls back to the unnumbered placeholder beyond it. long_token skips exactly-40 and exactly-64 hex runs (git SHA-1 / SHA-256 checksums are not identity facts). env_value only scrubs variables whose NAME carries a secret suffix (KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIALS/AUTH/COOKIE/SALT/PIN) - debugging values like PATH survive. redactproxy.py skips data: URIs whole (binary payloads carry no identity facts).",
   "exact": {},
   "shapes": [
     {
@@ -20,7 +20,8 @@
     {
       "name": "email",
       "re": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
-      "ph": "[EMAIL]"
+      "ph": "[EMAIL]",
+      "numbered": true
     },
     {
       "name": "jwt",
@@ -69,12 +70,12 @@
     },
     {
       "name": "long_token",
-      "re": "\\b[A-Za-z0-9_-]{40,}\\b",
+      "re": "\\b(?![0-9a-fA-F]{40}\\b)(?![0-9a-fA-F]{64}\\b)[A-Za-z0-9_-]{40,}\\b",
       "ph": "[TOKEN]"
     },
     {
       "name": "env_value",
-      "re": "([A-Z][A-Z0-9_]{3,}=)\\S{9,}",
+      "re": "((?:[A-Z][A-Z0-9_]*_)?(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|COOKIE|SALT|PIN|KEY|PASS)=)\\S{9,}",
       "sub": "\\1[REDACTED]"
     },
     {
@@ -85,17 +86,20 @@
     {
       "name": "uuid",
       "re": "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b",
-      "ph": "[UUID]"
+      "ph": "[UUID]",
+      "numbered": true
     },
     {
       "name": "ipv4_private",
       "re": "\\b(?:10(?:\\.\\d{1,3}){3}|192\\.168(?:\\.\\d{1,3}){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2})\\b",
-      "ph": "[IP]"
+      "ph": "[IP]",
+      "numbered": true
     },
     {
       "name": "mac",
       "re": "\\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\\b",
-      "ph": "[MAC]"
+      "ph": "[MAC]",
+      "numbered": true
     },
     {
       "name": "tme_handle",
@@ -105,17 +109,20 @@
     {
       "name": "e164_phone",
       "re": "\\+\\d{10,15}\\b",
-      "ph": "[PHONE]"
+      "ph": "[PHONE]",
+      "numbered": true
     },
     {
       "name": "phone_ru_local",
       "re": "\\b8[- ]?9\\d{2}[- ]?\\d{3}[- ]?\\d{2}[- ]?\\d{2}\\b",
-      "ph": "[PHONE]"
+      "ph": "[PHONE]",
+      "numbered": true
     },
     {
       "name": "card_spaced",
       "re": "\\b\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}\\b",
-      "ph": "[CARD]"
+      "ph": "[CARD]",
+      "numbered": true
     },
     {
       "name": "ru_id_contextual",

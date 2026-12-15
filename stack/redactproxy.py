@@ -104,9 +104,43 @@ def load_rules():
         raw = json.load(f)
     exact = [(re.compile(r"\b" + re.escape(k) + r"\b", re.IGNORECASE if v.get("ci") else 0), k, v["ph"])
              for k, v in raw.get("exact", {}).items()]
-    shapes = [(re.compile(s["re"]), s.get("sub") or s.get("ph"), s["name"])
-              for s in raw.get("shapes", [])]
+    shapes = []
+    for s in raw.get("shapes", []):
+        rep = s.get("sub") or s.get("ph")
+        if s.get("numbered") and rep.startswith("[") and rep.endswith("]"):
+            rep = _numbered_sub(s["name"], rep)
+        shapes.append((re.compile(s["re"]), rep, s["name"]))
     return exact, shapes
+
+
+# Numbered entity placeholders (2026-12-15 scrub audit, D3): all uuids
+# collapsing to one [UUID] let the model conflate distinct entities and
+# answer confidently wrong. Each numbered rule keeps a per-boot value ->
+# index map, so [IP-1] and [IP-2] stay distinguishable while the
+# placeholder remains deterministic within uptime (restart renumbers —
+# a restart also invalidates upstream prefix caches anyway). The map is
+# capped; beyond it new values fall back to the unnumbered placeholder.
+_ENTITY_MAPS = {}
+_ENTITY_LOCK = threading.Lock()
+_ENTITY_CAP = 512
+
+
+def _numbered_sub(name, ph):
+    base = ph[:-1]                       # "[IP]" -> "[IP"
+
+    def _sub(m):
+        val = m.group(0)
+        with _ENTITY_LOCK:
+            mp = _ENTITY_MAPS.setdefault(name, {})
+            idx = mp.get(val)
+            if idx is None:
+                if len(mp) >= _ENTITY_CAP:
+                    return ph            # cap: collapse again past the cap
+                idx = len(mp) + 1
+                mp[val] = idx
+        return "%s-%d]" % (base, idx)
+
+    return _sub
 
 
 def runtime_rules():
@@ -987,13 +1021,22 @@ def redact_text(text, hits):
     return text
 
 
-def redact_json(obj, hits):
-    """Walk any JSON structure; redact every string value."""
+def redact_json(obj, hits, key=None):
+    """Walk any JSON structure; redact every string value. Values under
+    payload-carrying keys (url/data) that are whole data: URIs are
+    skipped: binary payloads carry no identity facts, and the shape
+    rules would splice [TOKEN] into the base64 (2026-12-15 scrub audit,
+    D1). The skip is KEY-SCOPED on purpose: a text field that merely
+    starts with 'data:' is still scrubbed, so appended prose can never
+    ride a payload's exemption."""
     if isinstance(obj, dict):
-        return {k: redact_json(v, hits) for k, v in obj.items()}
+        return {k: redact_json(v, hits, key=k) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [redact_json(v, hits) for v in obj]
+        return [redact_json(v, hits, key=key) for v in obj]
     if isinstance(obj, str):
+        if (key in ("url", "data") and obj.startswith("data:")
+                and len(obj) > 256):
+            return obj
         return redact_text(obj, hits)
     return obj
 
