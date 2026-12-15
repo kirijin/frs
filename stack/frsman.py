@@ -381,7 +381,11 @@ def _manifest(root=None):
     default = {"gates": ["test_ordering.py", "test_failover_guard.py",
                          "test_compaction.py", "test_agents.py", "test_scrub.py"],
                "runtime_files": ["redactproxy.py", "frsman.py", "smoke.py",
-                                 "agentic-probe.py", "agents.py"],
+                                 "agentic-probe.py", "agents.py",
+                                 "gen_key_shapes.py"],
+               "test_files": ["test_ordering.py", "test_failover_guard.py",
+                              "test_compaction.py", "test_agents.py",
+                              "test_scrub.py"],
                "templates": ["catalog.json", "routes.json", "rules.json",
                              "key_shapes.json"]}
     candidates = []
@@ -483,7 +487,7 @@ def cmd_update(args):
     m = _manifest(stage)
     flat = tempfile.mkdtemp(prefix="frs-flat-")
     missing = []
-    for f in m["runtime_files"] + m["test_files"]:
+    for f in m.get("runtime_files", []) + m.get("test_files", []):
         src = os.path.join(stage, "stack", f)
         if os.path.isfile(src):
             shutil.copy(src, os.path.join(flat, f))
@@ -506,14 +510,14 @@ def cmd_update(args):
     prev = os.path.join(ROOT, "redactproxy.py.prev")
     if os.path.isfile(os.path.join(ROOT, "redactproxy.py")):
         os.replace(os.path.join(ROOT, "redactproxy.py"), prev)
-    for f in m["runtime_files"] + m["test_files"]:
+    for f in m.get("runtime_files", []) + m.get("test_files", []):
         src = os.path.join(flat, f)
         if os.path.isfile(src):
             os.replace(src, os.path.join(ROOT, f))
     if os.path.isfile(os.path.join(flat, "manifest.json")):
         os.replace(os.path.join(flat, "manifest.json"),
                    os.path.join(ROOT, "manifest.json"))
-    for f in m["templates"]:
+    for f in m.get("templates", []):
         dst = os.path.join(ROOT, f)
         src = os.path.join(flat, f)
         if not os.path.isfile(src):
