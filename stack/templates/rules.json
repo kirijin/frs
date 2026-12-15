@@ -1,7 +1,17 @@
 {
-  "_doc": "Redaction rules for redactproxy. exact: literal tokens (word-boundary, case-insensitive optional). shapes: regex -> replacement, applied in order (more specific first). Runtime facts (home path, hostname, whoami, kernel, distro, interface IPs, git identity) are computed per machine at startup and always redacted. Deterministic: same input -> same output. exact = per-machine identity facts (your name/handle/email) - add them in your LOCAL rules.json, never commit them: the pool template ships empty. redactproxy.py runtime_rules() additionally scrubs the host's git identity dynamically. numbered: true -> the placeholder gains a per-boot stable index per distinct value ([IP-1], [IP-2]) so distinct entities stay distinguishable to the model; the map is capped and falls back to the unnumbered placeholder beyond it. long_token skips exactly-40 and exactly-64 hex runs (git SHA-1 / SHA-256 checksums are not identity facts). env_value only scrubs variables whose NAME carries a secret suffix (KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIALS/AUTH/COOKIE/SALT/PIN) - debugging values like PATH survive. redactproxy.py skips data: URIs whole (binary payloads carry no identity facts).",
+  "_doc": "Redaction rules for redactproxy. exact: literal tokens (word-boundary, case-insensitive optional). shapes: regex -> replacement, applied in order (more specific first). Runtime facts (home path, hostname, whoami, kernel, distro, interface IPs, git identity) are computed per machine at startup and always redacted. Deterministic: same input -> same output. exact = per-machine identity facts (your name/handle/email) - add them in your LOCAL rules.json, never commit them: the pool template ships empty. redactproxy.py runtime_rules() additionally scrubs the host's git identity dynamically. numbered: true -> the placeholder gains a per-boot stable index per distinct value ([IP-1], [IP-2]) so distinct entities stay distinguishable to the model; the map is capped and falls back to the unnumbered placeholder beyond it. long_token skips exactly-40 and exactly-64 hex runs (git SHA-1 / SHA-256 checksums are not identity facts). env_value only scrubs variables whose NAME carries a secret suffix (KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIALS/AUTH/COOKIE/SALT/PIN) - debugging values like PATH survive. redactproxy.py skips data: URIs whole (binary payloads carry no identity facts). Hand additions (secrets-patterns-db, high): sendgrid_api_key and twilio_api_key have literal prefixes too short for the gated key_shapes import, so they live here.",
   "exact": {},
   "shapes": [
+    {
+      "name": "twilio_api_key",
+      "re": "SK[0-9a-fA-F]{32}",
+      "ph": "[REDACTED-CRED]"
+    },
+    {
+      "name": "sendgrid_api_key",
+      "re": "SG\\.[\\w\\-]{20,24}\\.[\\w\\-]{39,50}",
+      "ph": "[REDACTED-CRED]"
+    },
     {
       "name": "url_creds",
       "re": "\\b([a-z][a-z0-9+.-]*://)[^/\\s:@]+:[^@\\s]+@",

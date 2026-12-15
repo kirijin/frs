@@ -31,10 +31,25 @@ ENV_PATHS = [pathlib.Path(p) for p in (
     [pathlib.Path.home() / ".config/frs/.env",   # frs canonical (default)
      pathlib.Path.home() / ".hermes/.env"]       # pre-frs fallback
 )]
-BODY = {"messages": [{"role": "user", "content": "Reply with exactly: OK"}],
+SMOKE_PROMPT = "Reply with exactly: OK"
+BODY = {"messages": [{"role": "user", "content": SMOKE_PROMPT}],
         "max_tokens": 400}
 
 DISPLAY_TAG = re.compile(r"\s\[.*$")
+
+CANARIES_PATH = pathlib.Path(
+    os.environ.get("REDACT_CANARIES",
+                   pathlib.Path(__file__).resolve().parent / "canaries.json"))
+
+
+def load_canary():
+    """The current boot's canary from the carrier's registry (best-effort;
+    no file -> no marker, the probe stays a plain round-trip)."""
+    try:
+        return json.loads(CANARIES_PATH.read_text(encoding="utf-8")) \
+            ["history"][0]["canary"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
 
 
 def load_env():
@@ -60,13 +75,21 @@ def key_present(pattern, env):
 
 
 def probe(url, model, timeout):
-    body = dict(BODY, model=model)
+    canary = load_canary()
+    content = SMOKE_PROMPT
+    if canary:
+        # the marker rides the probe prompt; the carrier tags this request
+        # with X-FRS-Canary and exempts its response from leak scanning
+        content = content + "\n[frs smoke marker: %s]" % canary
+    body = {"model": model, "max_tokens": 400,
+            "messages": [{"role": "user", "content": content}]}
     req = urllib.request.Request(
         url.rstrip("/") + "/v1/chat/completions",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer smoke",  # proxy swaps in the lane key
-                 "User-Agent": "redactproxy-smoke/1.0"},
+                 "User-Agent": "redactproxy-smoke/1.0",
+                 **({"X-FRS-Canary": "1"} if canary else {})},
         method="POST")
     t0 = time.time()
     try:
