@@ -466,12 +466,34 @@ def cmd_scan(_args):
         print("%-12s %-4s %-10s %s" % (name, "x", "excluded", text[:58]))
 
 
-def _carrier_configured(path, fmt):
+
+def _points_at_carrier(url_line_or_value):
+    """True when the value/line carries a base-URL whose ORIGIN is exactly
+    the carrier's (host:port), not a longer host that merely contains it
+    (127.0.0.1:8130.evil.com must not count as the carrier)."""
+    for prefix in ("http://", "https://"):
+        if prefix + CARRIER_ORIGIN == url_line_or_value.strip().rstrip("/"):
+            return True
+        if url_line_or_value.strip().startswith(prefix + CARRIER_ORIGIN + "/"):
+            return True
+        # the value-only form (the config line = 'base_url: http://...'):
+        if prefix + CARRIER_ORIGIN in url_line_or_value:
+            # exact-origin check on the embedded URL: the char after the
+            # origin must be end, /, ?, or a quote - not more host
+            idx = url_line_or_value.find(prefix + CARRIER_ORIGIN)
+            rest = url_line_or_value[idx + len(prefix) + len(CARRIER_ORIGIN):]
+            if rest[:1] in ("", "/", "?", "&", "\"", "'", " ", "#"):
+                return True
+    return False
+
+def _carrier_configured(path, fmt, skip_frs=False):
     """True when an existing provider entry in `path` already points at
     the carrier origin - by ANY name. The user may have registered the
     endpoint by hand before frs existed; adding our own block would
     duplicate the endpoint (the pollution the installer must avoid).
-    The check is by endpoint, never by provider name."""
+    The check is by endpoint, never by provider name.
+    skip_frs=True strips OUR block/entry first, so the scan answers
+    'is the carrier configured by something other than frs'."""
     p = pathlib.Path(path)
     if not p.exists():
         return False
@@ -481,12 +503,18 @@ def _carrier_configured(path, fmt):
             data = json.loads(t)
         except ValueError:
             return False
+        if skip_frs:
+            pk = PROVIDER_ID
+            lm = "openai_compatible"
+            if lm in data.get("language_models", {}):
+                data["language_models"][lm].pop(pk, None)
+            data.get("providers", {}).pop(pk, None)
 
         def _walk(o):
             if isinstance(o, dict):
                 for k, v in o.items():
-                    if isinstance(v, str) and CARRIER_ORIGIN in v \
-                            and "url" in k.lower():
+                    if isinstance(v, str) and "url" in k.lower() \
+                            and _points_at_carrier(v):
                         return True
                     if _walk(v):
                         return True
@@ -495,11 +523,13 @@ def _carrier_configured(path, fmt):
                 return any(_walk(x) for x in o)
             return False
         return _walk(data)
+    if skip_frs:
+        t, _had = _remove_block(t)
     for line in t.splitlines():
         s = line.strip()
         if s.startswith("#"):
             continue
-        if CARRIER_ORIGIN in s and "url" in s.lower():
+        if "url" in s.lower() and _points_at_carrier(s):
             return True
     return False
 
@@ -543,11 +573,22 @@ def cmd_register(args):
             print("  skip %-12s not installed" % e["name"])
             skipped += 1
             continue
-        # pollution guard: a hand-registered provider already pointing at
-        # the carrier means the user configured the endpoint themselves -
-        # adding our block would duplicate it. Skip unless OUR entry is
-        # the one present (then it is the idempotent verify/refresh).
-        if not _frs_registered(e) and _carrier_configured(_expand(e["config"]), e["fmt"]):
+        # pollution guard + dedup: the carrier endpoint may already be
+        # configured by hand (any provider name). Three states:
+        #   hand only  -> skip (never duplicate)
+        #   ours only  -> the idempotent verify/refresh
+        #   both       -> deduplicate: remove OUR block, keep the user's
+        frs_reg = _frs_registered(e)
+        hand_cfg = _carrier_configured(_expand(e["config"]), e["fmt"],
+                                       skip_frs=frs_reg)
+        if frs_reg and hand_cfg:
+            changed_d, detail_d = _unregister(e)
+            already += 1
+            print("  ok   %-12s deduplicated - your hand-configured provider"
+                  " already covers the carrier (frs block removed: %s)"
+                  % (e["name"], detail_d))
+            continue
+        if hand_cfg:
             already += 1
             print("  ok   %-12s already points at the carrier (hand-configured)"
                   " - not duplicating" % e["name"])
