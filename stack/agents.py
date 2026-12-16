@@ -484,7 +484,15 @@ def cmd_register(args):
             continue
         try:
             changed, backup, note = _apply(e, hint)
-            ok, detail = _parse_ok(_expand(e["config"]), e["fmt"])
+            # a running client may re-serialize its config concurrently
+            # (the hermes gateway saves its in-memory copy): give it a few
+            # seconds to re-read the file before declaring the write lost
+            ok, detail = False, ""
+            for _ in range(3):
+                ok, detail = _parse_ok(_expand(e["config"]), e["fmt"])
+                if ok:
+                    break
+                time.sleep(1)
             if not ok:
                 failed += 1
                 print("  FAIL %-12s %s - restoring backup" % (e["name"], detail))
