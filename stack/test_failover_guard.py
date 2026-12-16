@@ -112,6 +112,24 @@ out["stale_mirror_ctx"] = rp._served_ctx("mirror-stale/big1", "big1")  # pin win
 out["hop256"] = chain_for("256K-hopper")
 out["hop1m"] = chain_for("1M-hopper")
 out["hoploose"] = chain_for("loose-hopper")
+out["reach_big1"] = None
+out["reach_small1"] = None
+out["dead_sinks"] = None
+out["reach_summary"] = None
+try:
+    rp.REACH_STATE.clear()
+    import time as _t
+    rp.REACH_STATE["big1"] = {"ok": True, "code": 200, "ts": _t.time()}
+    rp.REACH_STATE["small1"] = {"ok": False, "code": 404, "ts": _t.time()}
+    rows = json.loads(rp.union_models_response())["data"]
+    by_id = {r["id"]: r for r in rows}
+    out["reach_big1"] = by_id.get("big1 [big] 1M", {}).get("availability")
+    out["reach_small1"] = by_id.get("small1 [small] 262K", {}).get("availability")
+    ids_only = [r["id"] for r in rows]
+    out["dead_sinks"] = ids_only.index("small1 [small] 262K") > ids_only.index("big1 [big] 1M")
+    out["reach_summary"] = rp.reach_summary()
+except Exception as e:
+    out["reach_error"] = str(e)[:120]
 print(json.dumps(out))
 '''
 
@@ -177,6 +195,13 @@ with tempfile.TemporaryDirectory() as td:
     check("mirror ctx_source=inherited", mrow_src, ["inherited"])
     brow = [v for k, v in g["roster_src"].items() if k.startswith("big1 [big]")]
     check("pin ctx_source=pin", brow, ["pin"])
+
+    # ---- reach: the per-model availability annotations ----
+    check("reach ok annotated", g["reach_big1"], "ok")
+    check("reach dead annotated", g["reach_small1"], "dead")
+    check("dead model sinks below the live", g["dead_sinks"], True)
+    check("reach summary counts", (g["reach_summary"]["ok"], g["reach_summary"]["dead"]),
+          (1, 1))
 
     # ---- F2: hoppers — the only model hopping ----
     h = g   # the out dict: hop256/hop1m/hoploose inside

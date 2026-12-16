@@ -99,7 +99,8 @@ REGISTRY = [
         "block": ("providers:\n"
                   "  free-redacted:\n"
                   "    base_url: %s\n"
-                  "    api_key: ${REDACT_API_KEY}\n"),
+                  "    api_key: ${REDACT_API_KEY}\n"
+                  "    name: Free-Redacted\n"),
         "note": "the provider is registered, NOT activated - switch with"
                 " model: free-redacted/<id> when you want it",
     },

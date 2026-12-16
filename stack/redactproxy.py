@@ -687,6 +687,7 @@ def save_discovered():
 
 
 def load_prune_state():
+    load_reach()
     """Restore auto-prune counters. Corrupt/absent file -> empty state:
     pruning merely restarts its miss-counting (fail-safe direction)."""
     global PRUNE_STATE, PRUNED_ACTIVE
@@ -791,6 +792,139 @@ def prune_route(route, raw_ids, row_count):
         changed = True
     if changed:
         save_prune_state()   # also rebinds PRUNED_ACTIVE atomically
+
+
+# ------------------------------------------------------------- reach (per-model chat probe)
+# A1-precision follow-up: the roster lists what lanes CLAIM to serve; this
+# prober checks what actually answers at chat level. Verdicts are cached
+# (REACH_TTL), annotated into /v1/models, and dead models sink to the
+# roster tail. Conservative classification: 200 = ok, 404/410 = the
+# upstream says the model does not exist (dead), everything else
+# (429/5xx/transport) = unknown - transient lane trouble is not a
+# verdict on the model. One model per lane per cycle respects the
+# tightest free-lane rate limits.
+REACH_PATH = Path(os.environ.get("REDACT_REACH", HERE / "reach.json"))
+REACH_TTL = int(os.environ.get("REDACT_REACH_TTL", str(6 * 3600)))
+REACH_BATCH = int(os.environ.get("REDACT_REACH_BATCH", "6"))
+REACH_STATE = {}            # mid -> {"ok": bool|None, "code": int, "ts": float}
+_REACH_LOCK = threading.Lock()
+
+
+def load_reach():
+    """Restore verdicts; corrupt/absent file -> empty (probes restart)."""
+    global REACH_STATE
+    if not REACH_PATH.exists():
+        return
+    try:
+        with open(REACH_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            REACH_STATE = {k: v for k, v in raw.items()
+                           if isinstance(v, dict) and "ts" in v}
+    except (OSError, ValueError):
+        REACH_STATE = {}
+
+
+def save_reach():
+    """Atomic pointer swap (the Q1/Q2 pattern): a concurrent reader of
+    /v1/models never sees a truncated reach ledger."""
+    with _REACH_LOCK:
+        tmp = REACH_PATH.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(REACH_STATE, f)
+        os.replace(tmp, REACH_PATH)
+
+
+def _probe_model_chat(mid):
+    """A minimal 1-token chat request direct to the model's own lane
+    (no failover - the verdict is about THIS model on ITS lane).
+    Returns the HTTP code, 0 on a transport error."""
+    route_um = CATALOG_MODELS.get(mid)
+    if not route_um:
+        return None
+    route, um = route_um
+    if route not in ROUTES or route == "hop":
+        return None
+    base = ROUTES[route]
+    body = json.dumps({"model": um or mid, "max_tokens": 1,
+                       "messages": [{"role": "user", "content": "OK"}]}).encode()
+    # the lanes serve the OpenAI API under /v1 - the same path the client's
+    # /v1/chat/completions resolves to after the route-prefix strip
+    req = urllib.request.Request(base.rstrip("/") + "/v1/chat/completions",
+                                 data=body, headers={
+        "Content-Type": "application/json",
+        "User-Agent": "redactproxy-health/1.0"})
+    key = ROUTE_KEYS.get(route, "")
+    if key:
+        req.add_header("Authorization", "Bearer " + key)
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+def reach_loop():
+    """Probe the stalest model per lane each cycle; the verdicts age out
+    at REACH_TTL so every model is re-checked roughly once per TTL."""
+    while True:
+        now = time.time()
+        cands = [mid for mid, (route, _um) in list(CATALOG_MODELS.items())
+                 if route != "hop" and mid not in PRUNED_ACTIVE
+                 and route in ROUTES]
+        cands.sort(key=lambda m: REACH_STATE.get(m, {}).get("ts", 0))
+        lanes_this_cycle = set()
+        probed = 0
+        for mid in cands:
+            if probed >= REACH_BATCH:
+                break
+            route, _um = CATALOG_MODELS[mid]
+            if route in lanes_this_cycle:
+                continue          # one model per lane per cycle: the free-lane limits
+            if not _lane_up(route):
+                continue          # the lane is down - the lane health owns that verdict
+            entry = REACH_STATE.get(mid, {})
+            if now - entry.get("ts", 0) < REACH_TTL:
+                continue          # the verdict is fresh
+            code = _probe_model_chat(mid)
+            if code is None:
+                continue
+            with _REACH_LOCK:
+                prev = REACH_STATE.get(mid, {})
+                if code == 200:
+                    ok, streak = True, 0
+                elif code in (404, 410):
+                    ok, streak = False, prev.get("dead_streak", 0) + 1
+                else:
+                    ok, streak = None, prev.get("dead_streak", 0)
+                REACH_STATE[mid] = {"ok": ok, "code": code, "ts": time.time(),
+                                    "dead_streak": streak}
+            lanes_this_cycle.add(route)
+            probed += 1
+        if probed:
+            save_reach()
+        time.sleep(max(HEALTH_INTERVAL, 30))
+
+
+def reach_summary():
+    """Counts for /__health and frs health: the fresh-verdict buckets."""
+    now = time.time()
+    ok = dead = unknown = 0
+    for mid, v in REACH_STATE.items():
+        if mid in PRUNED_ACTIVE or mid not in CATALOG_MODELS:
+            continue
+        if now - v.get("ts", 0) > REACH_TTL:
+            continue
+        if v.get("ok") is True:
+            ok += 1
+        elif v.get("ok") is False:
+            dead += 1
+        else:
+            unknown += 1
+    return {"ok": ok, "dead": dead, "unknown": unknown}
+
 
 
 def load_discovered():
@@ -1020,20 +1154,28 @@ def union_models_response():
         else:
             src = "default"
         ctx = reported or DEFAULT_CTX
-        rows.append((is_supplementary(mid), mid, route, ctx, entry, reported, src))
-    rows.sort(key=lambda r: (r[0], r[1].lower(), r[2].lower()))
+        dead = 1 if REACH_STATE.get(mid, {}).get('ok') is False else 0
+        rows.append((is_supplementary(mid), dead, mid, route, ctx, entry, reported, src))
+    rows.sort(key=lambda r: (r[0], r[1], r[2].lower(), r[3].lower()))
     data = []
-    for supp, mid, route, ctx, entry, reported, src in rows:
+    for supp, dead, mid, route, ctx, entry, reported, src in rows:
         mid = redact_text(mid, {})   # upstream ids are untrusted: an identity string in an id must not reach the client
         label = f"{mid} [{route}]"
         if reported:
             label += f" {_fmt_ctx(reported)}"
+        rv = REACH_STATE.get(mid)
+        if rv and time.time() - rv.get("ts", 0) < REACH_TTL:
+            row_availability = ("ok" if rv.get("ok") is True else
+                                "dead" if rv.get("ok") is False else "unknown")
+        else:
+            row_availability = None
         ii, ag = entry.get("aa_ii"), entry.get("agentic")
         if ii is not None:
             label += f" II-{ii}"
         if ag is not None:
             label += f" AG-{ag}"
-        row = {"id": label, "object": "model", "owned_by": route,
+        row = {"id": label, "object": "model", "owned_by": route, "availability": row_availability,
+               "last_checked": int(REACH_STATE[mid]["ts"]) if row_availability else None,
                "context_length": ctx, "ctx_source": src}
         if entry.get("max_out"):
             row["max_completion_tokens"] = entry["max_out"]
@@ -1301,7 +1443,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.dumps({"routes": {k: v[0] for k, v in HEALTH.items()},
                                   "discovered_models": len(DISCOVERED),
                                   "catalog_models": len(CATALOG_MODELS),
-                                  "canary_hit": LAST_CANARY_HIT}).encode()
+                                  "canary_hit": LAST_CANARY_HIT,
+                                  "reach": reach_summary()}).encode()
             self._relay(200, payload, {"Content-Type": "application/json"})
             return
         if method == "GET" and path.partition("?")[0].rstrip("/") in OLLAMA_PROBES:
@@ -1498,6 +1641,7 @@ def main():
     threading.Thread(target=health_loop, daemon=True).start()
     if DISCOVER_ROUTES:
         threading.Thread(target=discovery_loop, daemon=True).start()
+    threading.Thread(target=reach_loop, daemon=True).start()
     srv = CarrierServer((host or "127.0.0.1", int(port)), Handler)
     print(f"redactproxy: {LISTEN} -> {UPSTREAM} "
           f"({len(EXACT)} exact rules, {len(SHAPES)} shapes, "
