@@ -128,6 +128,20 @@ try:
     ids_only = [r["id"] for r in rows]
     out["dead_sinks"] = ids_only.index("small1 [small] 262K") > ids_only.index("big1 [big] 1M")
     out["reach_summary"] = rp.reach_summary()
+    # reach cleaning: a dead streak prunes, a live verdict un-prunes
+    rp.PRUNE_STATE.clear(); rp.PRUNED_ACTIVE.clear()
+    out["clean_no_prune_streak1"] = rp._apply_reach_verdict("small1", 404)
+    rp._apply_reach_verdict("small1", 404)                      # streak 2
+    out["clean_pruned_at_streak2"] = "small1" in rp.PRUNED_ACTIVE
+    out["clean_roster_without"] = ("small1 [small] 262K" not in
+        [r["id"] for r in json.loads(rp.union_models_response())["data"]])
+    out["clean_unprune_on_200"] = rp._apply_reach_verdict("small1", 200)
+    out["clean_back_in_active"] = "small1" not in rp.PRUNED_ACTIVE
+    out["clean_back_in_roster"] = ("small1 [small] 262K" in
+        [r["id"] for r in json.loads(rp.union_models_response())["data"]])
+    rp.PRUNE_STATE.clear(); rp.PRUNED_ACTIVE.clear()
+    rp._apply_reach_verdict("big1", 502); rp._apply_reach_verdict("big1", 502)
+    out["clean_5xx_never_prunes"] = "big1" not in rp.PRUNED_ACTIVE
 except Exception as e:
     out["reach_error"] = str(e)[:120]
 print(json.dumps(out))
@@ -202,6 +216,16 @@ with tempfile.TemporaryDirectory() as td:
     check("dead model sinks below the live", g["dead_sinks"], True)
     check("reach summary counts", (g["reach_summary"]["ok"], g["reach_summary"]["dead"]),
           (1, 1))
+
+    # ---- reach cleaning: the stale positions leave the fleet ----
+    check("the streak-1 dead does not prune", g["clean_no_prune_streak1"], False)
+    check("the streak-2 dead prunes", g["clean_pruned_at_streak2"], True)
+    check("the pruned position left the roster", g["clean_roster_without"], True)
+    check("the 200 un-prunes", g["clean_unprune_on_200"], True)
+    check("the recovered left PRUNED_ACTIVE", g["clean_back_in_active"], True)
+    check("the recovered back on the roster", g["clean_back_in_roster"], True)
+    check("the transient 5xx never prunes", g["clean_5xx_never_prunes"], True)
+
 
     # ---- F2: hoppers — the only model hopping ----
     h = g   # the out dict: hop256/hop1m/hoploose inside

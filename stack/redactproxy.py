@@ -712,7 +712,8 @@ def save_prune_state():
     with _DISCOVER_LOCK:
         PRUNED_ACTIVE = {mid for mid, st in PRUNE_STATE.get("models", {}).items()
                          if isinstance(st, dict)
-                         and st.get("missing", 0) >= PRUNE_MISS_LIMIT}
+                         and (st.get("missing", 0) >= PRUNE_MISS_LIMIT
+                              or st.get("chat_dead", 0) >= REACH_DEAD_STREAK)}
         tmp = PRUNE_STATE_PATH.with_suffix(".json.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(PRUNE_STATE, f, indent=1)
@@ -806,6 +807,12 @@ def prune_route(route, raw_ids, row_count):
 REACH_PATH = Path(os.environ.get("REDACT_REACH", HERE / "reach.json"))
 REACH_TTL = int(os.environ.get("REDACT_REACH_TTL", str(6 * 3600)))
 REACH_BATCH = int(os.environ.get("REDACT_REACH_BATCH", "6"))
+# consecutive 404/410 chat verdicts before the position is pruned from the
+# fleet (the same conservatism as the listing-based PRUNE_MISS_LIMIT)
+REACH_DEAD_STREAK = int(os.environ.get("REDACT_REACH_DEAD_STREAK", "2"))
+# a model with a dead streak re-verifies on this cadence so the prune fires
+# in minutes, not after a full REACH_TTL of waiting for staleness
+REACH_DEAD_RECHECK = int(os.environ.get("REDACT_REACH_DEAD_RECHECK", "300"))
 REACH_STATE = {}            # mid -> {"ok": bool|None, "code": int, "ts": float}
 _REACH_LOCK = threading.Lock()
 
@@ -866,6 +873,35 @@ def _probe_model_chat(mid):
         return 0
 
 
+def _apply_reach_verdict(mid, code):
+    """Record the verdict, prune on a dead streak, un-prune on a live one.
+    Returns True when the prune state changed (caller persists + audits)."""
+    with _REACH_LOCK:
+        prev = REACH_STATE.get(mid, {})
+        if code == 200:
+            ok, streak = True, 0
+        elif code in (404, 410):
+            ok, streak = False, prev.get("dead_streak", 0) + 1
+        else:
+            ok, streak = None, prev.get("dead_streak", 0)
+        REACH_STATE[mid] = {"ok": ok, "code": code, "ts": time.time(),
+                            "dead_streak": streak}
+    changed = False
+    with _DISCOVER_LOCK:
+        st = PRUNE_STATE.setdefault("models", {}).setdefault(mid, {})
+        if ok is False and streak >= REACH_DEAD_STREAK:
+            if not st.get("chat_dead"):
+                st["chat_dead"] = streak
+                changed = True
+        elif ok is True and (st.get("chat_dead") or st.get("missing")):
+            st.pop("chat_dead", None)
+            st["missing"] = 0
+            changed = True
+    if changed:
+        save_prune_state()   # rebinds PRUNED_ACTIVE atomically
+    return changed
+
+
 def reach_loop():
     """Probe the stalest model per lane each cycle; the verdicts age out
     at REACH_TTL so every model is re-checked roughly once per TTL."""
@@ -886,23 +922,29 @@ def reach_loop():
             if not _lane_up(route):
                 continue          # the lane is down - the lane health owns that verdict
             entry = REACH_STATE.get(mid, {})
-            if now - entry.get("ts", 0) < REACH_TTL:
-                continue          # the verdict is fresh
+            gate = REACH_TTL if entry.get("dead_streak", 0) == 0 else REACH_DEAD_RECHECK
+            if now - entry.get("ts", 0) < gate:
+                continue          # the verdict is fresh (the dead re-verify faster)
             code = _probe_model_chat(mid)
             if code is None:
                 continue
-            with _REACH_LOCK:
-                prev = REACH_STATE.get(mid, {})
-                if code == 200:
-                    ok, streak = True, 0
-                elif code in (404, 410):
-                    ok, streak = False, prev.get("dead_streak", 0) + 1
-                else:
-                    ok, streak = None, prev.get("dead_streak", 0)
-                REACH_STATE[mid] = {"ok": ok, "code": code, "ts": time.time(),
-                                    "dead_streak": streak}
             lanes_this_cycle.add(route)
             probed += 1
+            if _apply_reach_verdict(mid, code):
+                audit("reach", {"pruned_chat_dead": mid, "code": code,
+                                "streak": REACH_DEAD_STREAK})
+        # the stale-position recovery: one pruned model per cycle, stalest
+        # verdict first; a chat 200 un-prunes (the model came back)
+        pruned = sorted(m for m in PRUNED_ACTIVE if m in CATALOG_MODELS)
+        if pruned:
+            pruned.sort(key=lambda m: REACH_STATE.get(m, {}).get("ts", 0))
+            mid = pruned[0]
+            route, _um = CATALOG_MODELS[mid]
+            if route in ROUTES and _lane_up(route):
+                code = _probe_model_chat(mid)
+                if code is not None and _apply_reach_verdict(mid, code):
+                    save_reach()
+                    audit("reach", {"unpruned_live_again": mid, "code": code})
         if probed:
             save_reach()
         time.sleep(max(HEALTH_INTERVAL, 30))
@@ -1461,7 +1503,8 @@ class Handler(BaseHTTPRequestHandler):
             audit(path, {"catalog": len(CATALOG_MODELS)}, 0, 200)
             return
         if method == "GET" and path.rstrip("/") == "/__health":
-            payload = json.dumps({"routes": {k: v[0] for k, v in HEALTH.items()},
+            payload = json.dumps({"routes": {k: bool(v[0] or _lane_reach_ok(k))
+                                              for k, v in HEALTH.items()},
                                   "discovered_models": len(DISCOVERED),
                                   "catalog_models": len(CATALOG_MODELS),
                                   "canary_hit": LAST_CANARY_HIT,
