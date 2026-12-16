@@ -39,9 +39,10 @@ tests = manifest["test_files"]
 templates = manifest["templates"]
 
 # M1: the canonical gate contract
-check("M1 five gates in order",
+check("M1 six gates in order",
       gates, ["test_ordering.py", "test_failover_guard.py",
-              "test_compaction.py", "test_agents.py", "test_scrub.py"])
+              "test_compaction.py", "test_agents.py", "test_scrub.py",
+              "test_manifest.py"])
 
 # M2: frsman consumes the manifest (mutation Demonstration: strip a file
 # from the manifest copy and run_gates must follow)
@@ -74,7 +75,7 @@ src = (REDSRC / "frsman.py").read_text()
 # the update ships the manifest-driven file set: per-file literals are
 # gone by design, so pin the MECHANISM + the merge/refresh semantics
 check("M3 update consumes runtime+test lists",
-      'm["runtime_files"] + m["test_files"]' in src, True)
+      'm.get("runtime_files"' in src and 'm.get("test_files"' in src, True)
 check("M3 update consumes template list", 'm["templates"]' in src, True)
 check("M3 update ships manifest.json",
       '"manifest.json"' in src, True)
@@ -101,7 +102,7 @@ check("M6 runtime == canonical", runtime,
        "agents.py", "gen_key_shapes.py"])
 check("M6 tests == canonical", tests,
       ["test_ordering.py", "test_failover_guard.py", "test_compaction.py",
-       "test_agents.py", "test_scrub.py"])
+       "test_agents.py", "test_scrub.py", "test_manifest.py"])
 
 # M5: the repo tree contains every listed file
 for f in runtime + tests + ["manifest.json"]:

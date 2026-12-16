@@ -1,31 +1,33 @@
 {
-  "_doc": "Single source for the gate suite list and the runtime file set. Consumed by stack/frsman.py (run_gates + cmd_update); mirrored by .github/workflows/ci.yml and AGENTS.md - the drift-guard test stack/test_manifest.py fails on any divergence.",
-  "gates": [
-    "test_ordering.py",
-    "test_failover_guard.py",
-    "test_compaction.py",
-    "test_agents.py",
-    "test_scrub.py"
-  ],
-  "runtime_files": [
-    "redactproxy.py",
-    "frsman.py",
-    "smoke.py",
-    "agentic-probe.py",
-    "agents.py",
-    "gen_key_shapes.py"
-  ],
-  "test_files": [
-    "test_ordering.py",
-    "test_failover_guard.py",
-    "test_compaction.py",
-    "test_agents.py",
-    "test_scrub.py"
-  ],
-  "templates": [
-    "catalog.json",
-    "routes.json",
-    "rules.json",
-    "key_shapes.json"
-  ]
+ "_doc": "Single source for the gate suite list and the runtime file set. Consumed by stack/frsman.py (run_gates + cmd_update); mirrored by .github/workflows/ci.yml and AGENTS.md - the drift-guard test stack/test_manifest.py fails on any divergence.",
+ "gates": [
+  "test_ordering.py",
+  "test_failover_guard.py",
+  "test_compaction.py",
+  "test_agents.py",
+  "test_scrub.py",
+  "test_manifest.py"
+ ],
+ "runtime_files": [
+  "redactproxy.py",
+  "frsman.py",
+  "smoke.py",
+  "agentic-probe.py",
+  "agents.py",
+  "gen_key_shapes.py"
+ ],
+ "test_files": [
+  "test_ordering.py",
+  "test_failover_guard.py",
+  "test_compaction.py",
+  "test_agents.py",
+  "test_scrub.py",
+  "test_manifest.py"
+ ],
+ "templates": [
+  "catalog.json",
+  "routes.json",
+  "rules.json",
+  "key_shapes.json"
+ ]
 }

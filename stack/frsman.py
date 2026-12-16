@@ -379,7 +379,8 @@ def _manifest(root=None):
     STAGED manifest (gates for the new code), falls back to the live one,
     then to the baked-in defaults rather than gating on nothing."""
     default = {"gates": ["test_ordering.py", "test_failover_guard.py",
-                         "test_compaction.py", "test_agents.py", "test_scrub.py"],
+                         "test_compaction.py", "test_agents.py", "test_scrub.py",
+                         "test_manifest.py"],
                "runtime_files": ["redactproxy.py", "frsman.py", "smoke.py",
                                  "agentic-probe.py", "agents.py",
                                  "gen_key_shapes.py"],
