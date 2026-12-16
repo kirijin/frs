@@ -922,7 +922,10 @@ def reach_loop():
             if not _lane_up(route):
                 continue          # the lane is down - the lane health owns that verdict
             entry = REACH_STATE.get(mid, {})
-            gate = REACH_TTL if entry.get("dead_streak", 0) == 0 else REACH_DEAD_RECHECK
+            dead_suspect = entry.get("dead_streak", 0) > 0
+            if not dead_suspect and not _lane_up(route):
+                continue          # the lane is down - the lane health owns that verdict
+            gate = REACH_TTL if not dead_suspect else REACH_DEAD_RECHECK
             if now - entry.get("ts", 0) < gate:
                 continue          # the verdict is fresh (the dead re-verify faster)
             code = _probe_model_chat(mid)
