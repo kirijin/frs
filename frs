@@ -584,6 +584,19 @@ cmd_health() {
   fi
   curl -sf "http://127.0.0.1:${PORT_GSB}/health" >/dev/null 2>&1 \
     && ok "gsb" || warn "gsb down/uninstalled"
+  # model-level availability (the reach prober): the dead models are named
+  local reach; reach="$(curl -sf "http://127.0.0.1:${PORT_CARRIER}/__health" 2>/dev/null \
+    | python3 -c "import json,sys;print(json.dumps(json.load(sys.stdin).get('reach',{})))" 2>/dev/null || true)"
+  if [ -n "$reach" ]; then
+    python3 - "$reach" <<'PYEOF'
+import json, sys
+r = json.loads(sys.argv[1])
+if not any((r.get("ok"), r.get("dead"), r.get("unknown"))):
+    sys.exit(0)
+print("  model availability: %s ok, %s dead, %s unknown (of the roster)"
+      % (r.get("ok", 0), r.get("dead", 0), r.get("unknown", 0)))
+PYEOF
+  fi
   if [ -f "$CARRIER_DIR/scripts/smoke.py" ]; then
     step "per-lane smoke"
     python3 "$CARRIER_DIR/scripts/smoke.py" || true

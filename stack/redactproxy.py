@@ -910,7 +910,8 @@ def reach_loop():
         cands = [mid for mid, (route, _um) in list(CATALOG_MODELS.items())
                  if route != "hop" and mid not in PRUNED_ACTIVE
                  and route in ROUTES]
-        cands.sort(key=lambda m: REACH_STATE.get(m, {}).get("ts", 0))
+        cands.sort(key=lambda m: (0 if REACH_STATE.get(m, {}).get("dead_streak", 0) > 0 else 1,
+                                  REACH_STATE.get(m, {}).get("ts", 0)))
         lanes_this_cycle = set()
         probed = 0
         for mid in cands:
