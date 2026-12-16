@@ -427,10 +427,18 @@ def _expand_env(text, dotenv):
     return out
 
 
+STRIP_V1 = set()  # route names whose upstream serves no /v1: the client's /v1 prefix
+                  # is stripped (pollinations-style lanes)
+
+
 def load_routes():
     """path-prefix -> upstream origin (+base path). Default route: '' -> REDACT_UPSTREAM.
-    Targets may use ${VAR}/$VAR for install-specific segments (see _expand_env)."""
+    Targets may use ${VAR}/$VAR for install-specific segments (see _expand_env).
+    A trailing '/v1' on a target means the lane serves the OpenAI API WITHOUT the
+    /v1 segment: the client's /v1/... prefix is stripped instead of forwarded,
+    so /pollinations/v1/chat/completions lands on <target>/chat/completions."""
     routes = {"": UPSTREAM}
+    STRIP_V1.clear()
     if ROUTES_PATH.exists():
         with open(ROUTES_PATH, encoding="utf-8") as f:
             raw = json.load(f)
@@ -439,6 +447,10 @@ def load_routes():
             if prefix.startswith("_"):
                 continue  # doc keys are not routes
             target = _expand_env(target, dotenv).rstrip("/")
+            strip = target.endswith("/v1")
+            if strip:
+                target = target[:-3]
+                STRIP_V1.add(prefix.lstrip("/"))
             routes[prefix.rstrip("/")] = target   # prefix form: /freeinf
             routes[prefix.lstrip("/")] = target   # name form:  freeinf (catalog refs)
     return routes
@@ -856,8 +868,10 @@ def _probe_model_chat(mid):
     body = json.dumps({"model": um or mid, "max_tokens": 1,
                        "messages": [{"role": "user", "content": "OK"}]}).encode()
     # the lanes serve the OpenAI API under /v1 - the same path the client's
-    # /v1/chat/completions resolves to after the route-prefix strip
-    req = urllib.request.Request(base.rstrip("/") + "/v1/chat/completions",
+    # /v1/chat/completions resolves to after the route-prefix strip; a
+    # STRIP_V1 lane (routes.json target ending in /v1) serves it bare
+    api = "" if route in STRIP_V1 else "/v1"
+    req = urllib.request.Request(base.rstrip("/") + api + "/chat/completions",
                                  data=body, headers={
         "Content-Type": "application/json",
         "User-Agent": "redactproxy-health/1.0"})
@@ -991,7 +1005,9 @@ def load_discovered():
 
 def _probe_route(name):
     try:
-        req = urllib.request.Request(ROUTES[name].rstrip("/") + "/v1/models")
+        # a STRIP_V1 lane serves the listing without the /v1 segment
+        api = "" if name in STRIP_V1 else "/v1"
+        req = urllib.request.Request(ROUTES[name].rstrip("/") + api + "/models")
         # freeinf 403s the default python-urllib User-Agent — always send one
         req.add_header("User-Agent", "redactproxy-health/1.0")
         key = ROUTE_KEYS.get(name, "")
@@ -1374,12 +1390,16 @@ def build_failover_chain(obj, hits):
 
 def resolve_upstream(path):
     """('/openrouter/v1/models') -> ('https://openrouter.ai/api', '/v1/models', 'openrouter').
-    Longest prefix wins; no prefix -> default upstream, path unchanged."""
+    Longest prefix wins; no prefix -> default upstream, path unchanged.
+    STRIP_V1 lanes (routes.json targets ending in /v1) get the client's
+    /v1 segment removed instead of forwarded."""
     best, rest, name = UPSTREAM, path, "default"
     for prefix in sorted(ROUTES, key=len, reverse=True):
         if prefix and (path == prefix or path.startswith(prefix + "/")):
             best, rest, name = ROUTES[prefix], path[len(prefix):] or "/", prefix.lstrip("/")
             break
+    if name in STRIP_V1 and rest.startswith("/v1"):
+        rest = rest[3:] or "/"
     return best, rest, name
 
 

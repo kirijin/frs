@@ -4,7 +4,7 @@
  "/openrouter": "https://openrouter.ai/api",
  "/kilocode": "https://api.kilo.ai/api/gateway",
  "/opencode": "http://127.0.0.1:20129",
- "/pollinations": "https://text.pollinations.ai/openai",
+ "/pollinations": "https://text.pollinations.ai/openai/v1",
  "/groq": "https://api.groq.com/openai",
  "/gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
  "/cerebras": "https://api.cerebras.ai",
