@@ -94,8 +94,7 @@ verify_tag_sig() { # $1=repo $2=tag — TOFU closure of A1 (see install.sh for t
   local fpr_file="$FRS_HOME/trusted-signing-fingerprint"
   local ref_json obj_sha
   ref_json="$(mktemp)" || return 0
-  local api_rc=0
-  curl -sS --retry 2 -w '%{http_code}' -o "$ref_json" "https://api.github.com/repos/$1/git/ref/tags/$2" > "$ref_json.code" 2>/dev/null || api_rc=1
+  curl -sS --retry 2 -w '%{http_code}' -o "$ref_json" "https://api.github.com/repos/$1/git/ref/tags/$2" > "$ref_json.code" 2>/dev/null || true
   local api_code; api_code="$(cat "$ref_json.code" 2>/dev/null || echo 000)"
   rm -f "$ref_json.code"
   if [ "$api_code" != 200 ]; then
