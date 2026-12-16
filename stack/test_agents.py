@@ -203,6 +203,23 @@ with tempfile.TemporaryDirectory() as td:
     check("scan lists guided tier", "guided" in out, True)
     check("scan lists excluded", "excluded" in out, True)
 
+
+    # ---- the pollution guard: a hand-configured carrier provider = skip ----
+    # hermes config with the USER'S OWN provider entry pointing at the carrier
+    # (any name) + no frs markers = the register must not add a duplicate
+    hcfg2 = home / ".hermes" / "config.yaml"
+    hcfg2.parent.mkdir(parents=True, exist_ok=True)
+    hcfg2.write_text("model:\n"
+                     "  provider: custom:free-redact\n"
+                     "providers:\n"
+                     "  free-redact:\n"
+                     "    base_url: http://127.0.0.1:8130/v1\n"
+                     "    api_key: user-set\n", encoding="utf-8")
+    check("hand-configured detected", agents._carrier_configured(
+        str(hcfg2), "yaml"), True)
+    check("hand entry has no frs markers",
+          "# >>> frs" in hcfg2.read_text(encoding="utf-8"), False)
+
     # ---- register: absent agents are skipped, not failed -------------
     agents._carrier_alive = lambda: True  # offline suite: stub the probe
     buf = io.StringIO()
@@ -214,6 +231,19 @@ with tempfile.TemporaryDirectory() as td:
                 fails.append("dry-run register exited %r" % e.code)
     out = buf.getvalue()
     check("dry run says so", "dry run" in out, True)
+
+
+    # the command path: the hand-configured hermes = "already points at the
+    # carrier", never a duplicate write
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        agents._carrier_alive = lambda: True
+        agents.cmd_register(["hermes"])
+    out = buf.getvalue()
+    check("register skips the hand-configured",
+          "already points at the carrier" in out, True)
+    check("no duplicate write", "# >>> frs" in hcfg2.read_text(encoding="utf-8"),
+          False)
 
 if fails:
     print("AGENTS FAIL")
