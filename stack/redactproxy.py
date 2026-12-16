@@ -951,16 +951,37 @@ def _probe_route(name):
         key = ROUTE_KEYS.get(name, "")
         if key:
             req.add_header("Authorization", "Bearer " + key)
-        with urllib.request.urlopen(req, timeout=8) as r:
+        # 15s: the 8s default timed out lanes that serve chat fine behind
+        # VPN egress / slow free-tier frontends (groq measured: chat 200,
+        # 8s GET probe timeout -> falsely DOWN)
+        with urllib.request.urlopen(req, timeout=15) as r:
             return r.status == 200
     except Exception:
         return False
 
 
+def _lane_reach_ok(lane):
+    """Chat-level evidence from the reach prober: if ANY model on this lane
+    answered 200 recently, the lane is UP regardless of the GET probe -
+    several lanes 403/401 a bare models GET while serving chat fine."""
+    now = time.time()
+    for mid, (route, _um) in CATALOG_MODELS.items():
+        if route != lane:
+            continue
+        v = REACH_STATE.get(mid)
+        if v and v.get("ok") is True and now - v.get("ts", 0) < REACH_TTL:
+            return True
+    return False
+
+
 def _lane_up(lane):
     """True unless the lane is known-dead and the mark is fresh
     (UNHEALTHY_RETRY seconds). Missing entry = assumed up; a stale False
-    retries the lane instead of stranding it."""
+    retries the lane instead of stranding it.
+    The reach prober's chat-level evidence overrides the GET probe: a lane
+    whose models answer chat 200 is UP even when the models GET 403s."""
+    if _lane_reach_ok(lane):
+        return True
     entry = HEALTH.get(lane)
     if entry is None:
         return True
