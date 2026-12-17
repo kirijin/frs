@@ -1055,11 +1055,19 @@ def reach_summary():
 def load_discovered():
     """Load auto-populated models; drop entries older than DISCOVER_TTL.
     Accepts the legacy {id: route} form (treated as fresh) and the current
-    {id: {route, ts}} form."""
+    {id: {route, ts}} form. Corrupt/absent file -> empty state: the
+    carrier boots degraded (discovery re-populates on sight), never dead
+    - the same contract load_reach/load_prune_state honor."""
+    global DISCOVERED
     if not DISCOVER_PATH.exists():
         return
-    with open(DISCOVER_PATH, encoding="utf-8") as f:
-        raw = json.load(f)
+    try:
+        with open(DISCOVER_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return
+    except (OSError, ValueError):
+        return
     now = time.time()
     for mid, entry in raw.items():
         route, ts = (entry, now) if isinstance(entry, str) else (entry.get("route"), entry.get("ts", now))

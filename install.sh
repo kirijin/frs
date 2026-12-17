@@ -6,6 +6,7 @@
 # CDN can serve a stale tree for minutes after a push) and executes
 # the frs CLI from it. FRS_REPO/FRS_REF override the source.
 set -eu
+say()  { printf '%s\n' "$*"; }
 # named prereqs BEFORE any fetch: a curl-less or bash-less box should not
 # pay for the download to learn the bad news
 command -v curl >/dev/null 2>&1 || {
@@ -41,7 +42,6 @@ verify_tag_sig() { # $1=repo $2=tag
   GNUPGHOME="$gnupg"
   export GNUPGHOME
   fpr_file="$FRS_HOME/trusted-signing-fingerprint"
-  ref_json obj_sha
   ref_json="$(mktemp)" || return 0
   curl -sS --retry 2 -w '%{http_code}' -o "$ref_json" "https://api.github.com/repos/$1/git/ref/tags/$2" > "$ref_json.code" 2>/dev/null || true
   api_code="$(cat "$ref_json.code" 2>/dev/null || echo 000)"; rm -f "$ref_json.code"
@@ -56,7 +56,6 @@ verify_tag_sig() { # $1=repo $2=tag
   obj_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['object']['sha'])" "$ref_json" 2>/dev/null)"
   rm -f "$ref_json"
   [ -n "$obj_sha" ] || { say "tag signature: could not resolve the tag object"; return 0; }
-  tag_json sigf payf
   tag_json="$(mktemp)"; sigf="$(mktemp)"; payf="$(mktemp)"
   curl -sS --retry 2 -w '%{http_code}' -o "$tag_json" "https://api.github.com/repos/$1/git/tags/$obj_sha" > "$tag_json.code" 2>/dev/null || true
   tag_code="$(cat "$tag_json.code" 2>/dev/null || echo 000)"; rm -f "$tag_json.code"
