@@ -918,54 +918,67 @@ def _apply_reach_verdict(mid, code):
 
 def reach_loop():
     """Probe the stalest model per lane each cycle; the verdicts age out
-    at REACH_TTL so every model is re-checked roughly once per TTL."""
+    at REACH_TTL so every model is re-checked roughly once per TTL.
+    The cycle body is exception-guarded: an unexpected error logs and
+    retries next cycle instead of silently killing the prober (a dead
+    thread here froze the whole availability picture once)."""
     while True:
-        now = time.time()
-        cands = [mid for mid, (route, _um) in list(CATALOG_MODELS.items())
-                 if route != "hop" and mid not in PRUNED_ACTIVE
-                 and route in ROUTES]
-        cands.sort(key=lambda m: (0 if REACH_STATE.get(m, {}).get("dead_streak", 0) > 0 else 1,
-                                  REACH_STATE.get(m, {}).get("ts", 0)))
-        lanes_this_cycle = set()
-        probed = 0
-        for mid in cands:
-            if probed >= REACH_BATCH:
-                break
-            route, _um = CATALOG_MODELS[mid]
-            if route in lanes_this_cycle:
-                continue          # one model per lane per cycle: the free-lane limits
-            if not _lane_up(route):
-                continue          # the lane is down - the lane health owns that verdict
-            entry = REACH_STATE.get(mid, {})
-            dead_suspect = entry.get("dead_streak", 0) > 0
-            if not dead_suspect and not _lane_up(route):
-                continue          # the lane is down - the lane health owns that verdict
-            gate = REACH_TTL if not dead_suspect else REACH_DEAD_RECHECK
-            if now - entry.get("ts", 0) < gate:
-                continue          # the verdict is fresh (the dead re-verify faster)
-            code = _probe_model_chat(mid)
-            if code is None:
-                continue
-            lanes_this_cycle.add(route)
-            probed += 1
-            if _apply_reach_verdict(mid, code):
-                audit("reach", {"pruned_chat_dead": mid, "code": code,
-                                "streak": REACH_DEAD_STREAK})
-        # the stale-position recovery: one pruned model per cycle, stalest
-        # verdict first; a chat 200 un-prunes (the model came back)
-        pruned = sorted(m for m in PRUNED_ACTIVE if m in CATALOG_MODELS)
-        if pruned:
-            pruned.sort(key=lambda m: REACH_STATE.get(m, {}).get("ts", 0))
-            mid = pruned[0]
-            route, _um = CATALOG_MODELS[mid]
-            if route in ROUTES and _lane_up(route):
-                code = _probe_model_chat(mid)
-                if code is not None and _apply_reach_verdict(mid, code):
-                    save_reach()
-                    audit("reach", {"unpruned_live_again": mid, "code": code})
-        if probed:
-            save_reach()
+        try:
+            _reach_cycle()
+        except Exception as e:
+            print(f"redactproxy: reach cycle error: {e}", flush=True)
         time.sleep(max(HEALTH_INTERVAL, 30))
+
+
+def _reach_cycle():
+    now = time.time()
+    cands = [mid for mid, (route, _um) in list(CATALOG_MODELS.items())
+             if route != "hop" and mid not in PRUNED_ACTIVE
+             and route in ROUTES]
+    cands.sort(key=lambda m: (0 if REACH_STATE.get(m, {}).get("dead_streak", 0) > 0 else 1,
+                              REACH_STATE.get(m, {}).get("ts", 0)))
+    lanes_this_cycle = set()
+    probed = 0
+    for mid in cands:
+        if probed >= REACH_BATCH:
+            break
+        route, _um = CATALOG_MODELS[mid]
+        if route in lanes_this_cycle:
+            continue          # one model per lane per cycle: the free-lane limits
+        entry = REACH_STATE.get(mid, {})
+        dead_suspect = entry.get("dead_streak", 0) > 0
+        if not dead_suspect and not _lane_up(route):
+            continue          # the lane is down - the lane health owns that verdict
+        gate = REACH_TTL if not dead_suspect else REACH_DEAD_RECHECK
+        if now - entry.get("ts", 0) < gate:
+            continue          # the verdict is fresh (the dead re-verify faster)
+        code = _probe_model_chat(mid)
+        if code is None:
+            continue
+        lanes_this_cycle.add(route)
+        probed += 1
+        if _apply_reach_verdict(mid, code):
+            # the reach events go to the journal, not the request-audit
+            # ledger (audit() is the request path: upstream_path, hits,
+            # req_len, status - a wrong-shape call here killed this
+            # thread once already; keep the thread alive)
+            print(f"redactproxy: reach pruned {mid!r} (chat {code}, "
+                  f"streak {REACH_DEAD_STREAK})", flush=True)
+    # the stale-position recovery: one pruned model per cycle, stalest
+    # verdict first; a chat 200 un-prunes (the model came back)
+    pruned = sorted(m for m in PRUNED_ACTIVE if m in CATALOG_MODELS)
+    if pruned:
+        pruned.sort(key=lambda m: REACH_STATE.get(m, {}).get("ts", 0))
+        mid = pruned[0]
+        route, _um = CATALOG_MODELS[mid]
+        if route in ROUTES and _lane_up(route):
+            code = _probe_model_chat(mid)
+            if code is not None and _apply_reach_verdict(mid, code):
+                save_reach()
+                print(f"redactproxy: reach unpruned {mid!r} "
+                      f"(chat {code} - live again)", flush=True)
+    if probed:
+        save_reach()
 
 
 def reach_summary():
