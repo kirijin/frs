@@ -867,11 +867,9 @@ def _probe_model_chat(mid):
     base = ROUTES[route]
     body = json.dumps({"model": um or mid, "max_tokens": 1,
                        "messages": [{"role": "user", "content": "OK"}]}).encode()
-    # the lanes serve the OpenAI API under /v1 - the same path the client's
-    # /v1/chat/completions resolves to after the route-prefix strip; a
-    # STRIP_V1 lane (routes.json target ending in /v1) serves it bare
-    api = "" if route in STRIP_V1 else "/v1"
-    req = urllib.request.Request(base.rstrip("/") + api + "/chat/completions",
+    # one URL-shape authority: _hop_rest strips the client's /v1 exactly
+    # for the lanes that serve the API without it
+    req = urllib.request.Request(base.rstrip("/") + _hop_rest(route, "/v1/chat/completions"),
                                  data=body, headers={
         "Content-Type": "application/json",
         "User-Agent": "redactproxy-health/1.0"})
@@ -1018,9 +1016,10 @@ def load_discovered():
 
 def _probe_route(name):
     try:
-        # a STRIP_V1 lane serves the listing without the /v1 segment
-        api = "" if name in STRIP_V1 else "/v1"
-        req = urllib.request.Request(ROUTES[name].rstrip("/") + api + "/models")
+        # one URL-shape authority: _hop_rest strips /v1 exactly for the
+        # lanes that serve the listing without it
+        req = urllib.request.Request(
+            ROUTES[name].rstrip("/") + _hop_rest(name, "/v1/models"))
         # freeinf 403s the default python-urllib User-Agent — always send one
         req.add_header("User-Agent", "redactproxy-health/1.0")
         key = ROUTE_KEYS.get(name, "")
@@ -1089,7 +1088,8 @@ def discovery_loop():
         for route in DISCOVER_ROUTES:
             now = time.time()
             try:
-                req = urllib.request.Request(ROUTES[route].rstrip("/") + "/v1/models")
+                req = urllib.request.Request(
+                    ROUTES[route].rstrip("/") + _hop_rest(route, "/v1/models"))
                 key = ROUTE_KEYS.get(route, "")
                 if key:
                     req.add_header("Authorization", "Bearer " + key)
@@ -1129,71 +1129,11 @@ def discovery_loop():
                         for k, v in norm.items():
                             if entry.get(k) != v:
                                 entry[k] = v
-                # NIM listing keeps serving retired models that 404 on chat:
-                # probe every listed id post-merge, drop the unreachable from
-                # the roster and the ledger (raw_ids = the full listing set).
-                if route == "nim" and raw_ids:
-                    from concurrent.futures import ThreadPoolExecutor
-
-                    # verdict cache: 24h TTL. The free-tier request budget is
-                    # finite - re-probing ~20 models every 30 min burns ~1000
-                    # requests/day on reachability alone. Cache turns that
-                    # into: the probes only for the new ids or the expired
-                    # verdicts; the listing change alone no longer costs.
-                    reach_cache = {}
-                    reach_path = DISCOVER_PATH.parent / "nim-reach.json"
-                    try:
-                        with open(reach_path, encoding="utf-8") as f:
-                            raw_cache = json.load(f)
-                        if isinstance(raw_cache, dict):
-                            reach_cache = {k: v for k, v in raw_cache.items()
-                                           if isinstance(v, (int, float))}
-                    except Exception:
-                        reach_cache = {}
-
-                    def _nim_probe(mid2):
-                        body2 = json.dumps({"model": mid2,
-                                            "messages": [{"role": "user", "content": "ping"}],
-                                            "max_tokens": 1})
-                        req2 = urllib.request.Request(
-                            ROUTES[route].rstrip("/") + "/v1/chat/completions",
-                            data=body2.encode(),
-                            headers={"Authorization": "Bearer " + ROUTE_KEYS.get(route, ""),
-                                     "Content-Type": "application/json",
-                                     "User-Agent": "redactproxy-discovery/1.0"})
-                        try:
-                            with urllib.request.urlopen(req2, timeout=75) as r2:
-                                return mid2, r2.status
-                        except urllib.error.HTTPError as e2:
-                            return mid2, e2.code
-                        except Exception:
-                            return mid2, 0
-
-                    now_ts = time.time()
-                    to_probe = [m for m in sorted(raw_ids)
-                                if now_ts - reach_cache.get(m, 0) > 86400]
-                    with ThreadPoolExecutor(max_workers=7) as ex:
-                        fresh = dict(ex.map(_nim_probe, to_probe))
-                    probes = {m: fresh.get(m, reach_cache.get(m, 0))
-                              for m in raw_ids}
-                    reach_cache.update(fresh)
-                    try:
-                        with open(reach_path, "w", encoding="utf-8") as f:
-                            json.dump(reach_cache, f)
-                    except Exception:
-                        pass  # the cache is best-effort; the probes re-fire
-                    reachable = {m for m, c in probes.items() if c == 200}
-                    for gone_mid in raw_ids - reachable:
-                        DISCOVERED.pop(gone_mid, None)
-                        CATALOG_MODELS.pop(gone_mid, None)
-                        try:
-                            disk2 = json.load(open(DISCOVER_PATH, encoding="utf-8"))
-                            if gone_mid in disk2:
-                                del disk2[gone_mid]
-                                with open(DISCOVER_PATH, "w", encoding="utf-8") as f2:
-                                    json.dump(disk2, f2, indent=1)
-                        except Exception:
-                            pass
+                # a nim-specific chat prober lived here (nim-reach.json, 24h
+                # TTL, drop-on-miss); the reach prober subsumes it — every
+                # discovered id lands in CATALOG_MODELS and gets chat-level
+                # verdicts (2x 404 prunes, 200 restores) with one verdict
+                # store instead of two divergent ones.
                 if seen:
                     save_discovered()
                 # auto-prune runs on EVERY successful listing, filtered or not:
@@ -1404,16 +1344,25 @@ def build_failover_chain(obj, hits):
 def resolve_upstream(path):
     """('/openrouter/v1/models') -> ('https://openrouter.ai/api', '/v1/models', 'openrouter').
     Longest prefix wins; no prefix -> default upstream, path unchanged.
-    STRIP_V1 lanes (routes.json targets ending in /v1) get the client's
-    /v1 segment removed instead of forwarded."""
+    The rest is returned RAW: the /v1 strip is applied PER HOP by
+    _hop_rest, because a failover chain visits lanes with different API
+    shapes (a STRIP_V1 primary must not hand its stripped rest to a
+    /v1 lane - the hop URL was wrong by exactly the API prefix)."""
     best, rest, name = UPSTREAM, path, "default"
     for prefix in sorted(ROUTES, key=len, reverse=True):
         if prefix and (path == prefix or path.startswith(prefix + "/")):
             best, rest, name = ROUTES[prefix], path[len(prefix):] or "/", prefix.lstrip("/")
             break
-    if name in STRIP_V1 and rest.startswith("/v1"):
-        rest = rest[3:] or "/"
     return best, rest, name
+
+
+def _hop_rest(route, rest):
+    """The per-lane API path: STRIP_V1 lanes (routes.json targets ending
+    in /v1) serve the OpenAI API without the /v1 segment, so the client's
+    /v1 prefix is removed for THEM only and kept for every other lane."""
+    if route in STRIP_V1 and rest.startswith("/v1"):
+        return rest[3:] or "/"
+    return rest
 
 
 def redact_text(text, hits):
@@ -1616,20 +1565,21 @@ class Handler(BaseHTTPRequestHandler):
             mid, route, um = queue[idx]
             idx += 1
             attempt += 1
+            hop_rest = _hop_rest(route, rest)
             if attempt > 1 and (not _lane_up(route) or time.monotonic() > deadline):
-                audit(f"{route}{rest}", {"skipped": "dead_lane_or_deadline"},
+                audit(f"{route}{hop_rest}", {"skipped": "dead_lane_or_deadline"},
                       0, 0, b"", attempt, model=mid)
                 continue  # skip known-dead lane / deadline hit while alternatives exist
             skip = _chain_skip(mid, attempt, req_has_tools, len(queue))
             if skip:
-                audit(f"{route}{rest}", {"skipped": skip}, 0, 0, b"", attempt, model=mid)
+                audit(f"{route}{hop_rest}", {"skipped": skip}, 0, 0, b"", attempt, model=mid)
                 continue
             send_obj = dict(obj) if (isinstance(obj, dict) and mid) else None
             if send_obj is not None and um:
                 send_obj["model"] = um
             b2 = json.dumps(send_obj).encode() if send_obj is not None else body
             base = ROUTES.get(route, route)  # name -> target; URLs pass through
-            url = base.rstrip("/") + rest
+            url = base.rstrip("/") + hop_rest
             req = urllib.request.Request(url, data=b2 or None, method=method)
             for k, v in _outbound_headers(self.headers.items(), route, mid):
                 req.add_header(k, v)
@@ -1645,7 +1595,7 @@ class Handler(BaseHTTPRequestHandler):
                             f"{MAX_RESPONSE_BYTES // (1 << 20)}MB safety cap",
                             "type": "redactproxy_response_too_large"}}).encode()
                         self._relay(502, msg, {"Content-Type": "application/json"})
-                        audit(route + rest, {"over_limit": 1}, len(b2), 502,
+                        audit(route + hop_rest, {"over_limit": 1}, len(b2), 502,
                               b2, attempt, model=mid)
                         return
                     status = resp.status
@@ -1659,11 +1609,11 @@ class Handler(BaseHTTPRequestHandler):
                         # that the answering model is not the requested one
                         rhdrs["X-Redact-Failover"] = f"{primary_mid} -> {mid or route}"
                     self._relay(status, payload, rhdrs)
-                    audit(route + rest, hits, len(b2), status, b2, attempt, model=mid)
+                    audit(route + hop_rest, hits, len(b2), status, b2, attempt, model=mid)
                     last_status, last_err = status, None
                     break
             except urllib.error.HTTPError as e:
-                audit(route + rest, hits, len(b2), e.code, b2, attempt, model=mid)
+                audit(route + hop_rest, hits, len(b2), e.code, b2, attempt, model=mid)
                 if e.code == 400 and isinstance(mid, str) and route not in retried_400:
                     retried_400.add(route)
                     queue.insert(idx, (mid, route, um))   # same lane once more
@@ -1681,7 +1631,7 @@ class Handler(BaseHTTPRequestHandler):
                 last_status, last_err = e.code, str(e)
                 continue  # fail over
             except Exception as e:
-                audit(route + rest, hits, len(b2), 502, b2, attempt, model=mid)
+                audit(route + hop_rest, hits, len(b2), 502, b2, attempt, model=mid)
                 last_status, last_err = 502, str(e)
                 if mid:
                     HEALTH[route] = (False, time.monotonic())

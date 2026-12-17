@@ -391,7 +391,7 @@ def _unregister(entry):
     path = _expand(entry["config"])
     fmt = entry["fmt"]
     if not os.path.exists(path):
-        return False, "absent"
+        return False, "absent", None
     if fmt == "json":
         p = pathlib.Path(path)
 
@@ -403,14 +403,25 @@ def _unregister(entry):
             elif entry.get("provider_key", PROVIDER_ID) in \
                     data.get("providers", {}):
                 del data["providers"][entry["provider_key"]]
-        changed, _ = _json_upsert(path, mutate)
-        return changed, "removed from json"
+        changed, backup = _json_upsert(path, mutate)
+        return changed, "removed from json", backup
     text = pathlib.Path(path).read_text(encoding="utf-8")
     cleaned, had = _remove_block(text)
     if not had:
-        return False, "no frs block"
-    pathlib.Path(path).write_text(cleaned, encoding="utf-8")
-    return True, "block removed"
+        return False, "no frs block", None
+    # the same write contract as _json_upsert: a timestamped backup first,
+    # then tmp + atomic replace (a crash mid-write must never truncate the
+    # user's config), then 0600 - the configs carry provider api keys.
+    # B2: this was a direct write_text once; the commit that claimed the
+    # atomic upgrade never shipped it.
+    backup = "%s.frs-backup-%d" % (path, int(time.time()))
+    shutil.copy2(path, backup)
+    tmp = pathlib.Path(path).with_suffix(
+        pathlib.Path(path).suffix + ".frs-%d-tmp" % os.getpid())
+    tmp.write_text(cleaned, encoding="utf-8")
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+    return True, "block removed (backup %s)" % os.path.basename(backup), backup
 
 
 # ---------------------------------------------------------------- commands
@@ -553,6 +564,34 @@ def _frs_registered(entry):
     return M0 in t
 
 
+def _removal_ok(path, fmt):
+    """VERIFY for a REMOVAL: our markers/entry are gone and the file keeps
+    its structural health. _parse_ok is the write-direction contract
+    (markers present) — using it after a removal fails the dedup by
+    design; this is the removal-direction mirror."""
+    try:
+        t = pathlib.Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return False, "unreadable"
+    if fmt == "json":
+        try:
+            json.loads(t)
+            return True, "json ok"
+        except ValueError as e:
+            return False, "json broken: %s" % e
+    if M0 in t:
+        return False, "markers still present"
+    seen = set()
+    for line in t.splitlines():
+        k = _toplevel_key(line)
+        if k:
+            if k in seen:
+                return False, ("yaml broken: duplicate top-level key"
+                               " %r" % k)
+            seen.add(k)
+    return True, "removal ok"
+
+
 def cmd_register(args):
     wanted = set(args) - {"--dry-run"}
     dry = "--dry-run" in args
@@ -583,7 +622,22 @@ def cmd_register(args):
         hand_cfg = _carrier_configured(_expand(e["config"]), e["fmt"],
                                        skip_frs=frs_reg)
         if frs_reg and hand_cfg:
-            changed_d, detail_d = _unregister(e)
+            changed_d, detail_d, backup_d = _unregister(e)
+            # the dedup is a config WRITE: the same parse-verify +
+            # restore-on-fail contract the _apply path honors (B2)
+            ok_d, perr_d = False, ""
+            for _ in range(3):
+                ok_d, perr_d = _removal_ok(_expand(e["config"]), e["fmt"])
+                if ok_d:
+                    break
+                time.sleep(1)
+            if not ok_d:
+                failed += 1
+                print("  FAIL %-12s dedup left %s unparseable (%s) - restoring"
+                      % (e["name"], e["config"], perr_d))
+                if backup_d and os.path.exists(backup_d):
+                    shutil.copy2(backup_d, _expand(e["config"]))
+                continue
             already += 1
             print("  ok   %-12s deduplicated - your hand-configured provider"
                   " already covers the carrier (frs block removed: %s)"
@@ -636,7 +690,7 @@ def cmd_unregister(args):
     for e in REGISTRY:
         if wanted and e["name"] not in wanted:
             continue
-        changed, detail = _unregister(e)
+        changed, detail, _backup = _unregister(e)
         print("  %s %-12s %s" % ("ok" if changed else "--", e["name"], detail))
 
 

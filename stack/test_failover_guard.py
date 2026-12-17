@@ -54,7 +54,8 @@ FIXTURES = {
                     "/small2": "https://small2.example",
                     "/zeta": "https://zeta.example",
                     "/mirror": "https://mirror.example",
-                    "/mirror2": "https://mirror2.example"},
+                    "/mirror2": "https://mirror2.example",
+                    "/strip": "https://strip.example/v1"},
     "rules.json": {"_doc": "fixture", "exact": {}, "shapes": []},
 }
 
@@ -64,7 +65,7 @@ import json, os, sys, time
 # otherwise dies as a bare ImportError (rc 2), which reads as a
 # collection error, not a regression failure
 assert os.path.isfile(os.path.join(os.environ["REDSRC"], "redactproxy.py")), \
-    f"REDSRC=[REDACTED] has no redactproxy.py — point it at the dir containing the module"
+    f"REDSRC='" + os.environ.get("REDSRC", "unset") + "' has no redactproxy.py — point it at the dir containing the module"
 
 sys.path.insert(0, os.environ["REDSRC"])
 import redactproxy as rp
@@ -142,6 +143,13 @@ try:
     rp.PRUNE_STATE.clear(); rp.PRUNED_ACTIVE.clear()
     rp._apply_reach_verdict("big1", 502); rp._apply_reach_verdict("big1", 502)
     out["clean_5xx_never_prunes"] = "big1" not in rp.PRUNED_ACTIVE
+    # B1: the /v1 strip is per hop (the fixture's /strip lane ends in /v1)
+    out["hop_raw_rest"] = rp.resolve_upstream("/strip/v1/chat/completions")[1]
+    out["hop_rest_strip"] = rp._hop_rest("strip", "/v1/chat/completions")
+    out["hop_rest_v1"] = rp._hop_rest("big", "/v1/chat/completions")
+    out["hop_rest_strip_models"] = rp._hop_rest("strip", "/v1/models")
+    out["hop_rest_v1_models"] = rp._hop_rest("big", "/v1/models")
+    out["hop_rest_plain"] = rp._hop_rest("big", "/chat/completions")
 except Exception as e:
     out["reach_error"] = str(e)[:120]
 print(json.dumps(out))
@@ -259,6 +267,18 @@ with tempfile.TemporaryDirectory() as td:
     check("hoppers listed with [hop] tag",
           [k for k in g["hoppers_in_roster"] if k.startswith("256K-hopper [hop]")],
           ["256K-hopper [hop]"])
+
+    # ---- B1 regression: the /v1 strip is PER HOP, not baked into rest ----
+    # resolve_upstream returns the raw rest; _hop_rest strips it exactly
+    # for STRIP_V1 lanes. A STRIP_V1 primary must not hand its stripped
+    # rest to a /v1 lane (the hop URL was wrong by the API prefix).
+    check("strip lane keeps the /v1 prefix in raw rest",
+          g["hop_raw_rest"], "/v1/chat/completions")
+    check("strip lane hop rest", g["hop_rest_strip"], "/chat/completions")
+    check("v1 lane hop rest", g["hop_rest_v1"], "/v1/chat/completions")
+    check("strip lane models rest", g["hop_rest_strip_models"], "/models")
+    check("non-strip lane models rest", g["hop_rest_v1_models"], "/v1/models")
+    check("plain path untouched", g["hop_rest_plain"], "/chat/completions")
 
 if fails:
     print("GUARD FAIL")

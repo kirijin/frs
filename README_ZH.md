@@ -70,6 +70,15 @@ FreeInference等。模型ID包含其来源信息：
 列表中还有跳转器——`256K-hopper`、`1M-hopper`、`loose-hopper`——
 它们会在所有合适的通道之间跳转。
 
+`/v1/models` 的每一行还带有聊天级别的**可用性**判定——`ok`、`dead`
+或 `unknown`——以及 `last_checked` 时间戳。探测程序按轮转节奏向每
+个模型自己的通道发送一个 1-token 的补全请求（每个通道每轮只探测一
+个模型，以免耗尽免费通道的配额）：`200` = ok，明确的 `404/410` =
+dead，其余临时性错误（`429`/`5xx`/网络）= unknown——限流绝不是对模
+型的判决。连续两个 dead 判定会把该位置从列表和故障转移池中移除；
+之后一次存活的应答会把它恢复。位置绝不会无声消失——移除会记入日
+志，`availability` 字段就是你的选择器在挑选之前看到的东西。
+
 <details>
 <summary><strong>支持的客户端</strong>——安装器会自动注册到检测到的
 每个客户端；<code>frs agents scan</code> 显示实时矩阵</summary>

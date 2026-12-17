@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as td:
     check("hermes re-run idempotent", changed2, False)
     check("no second backup on idempotent run", backup2, None)
     # unregister restores user content, drops the block
-    changed3, detail3 = agents._unregister(entry)
+    changed3, detail3, backup3 = agents._unregister(entry)
     check("hermes unregister removed", changed3, True)
     t2 = cfg.read_text(encoding="utf-8")
     check("block gone after unregister", "# >>> frs" in t2, False)
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as td:
         fails.append("merge parse detail: %r" % detail)
     changed, _, _ = agents._apply(entry, "test-model")
     check("merge: re-run idempotent", changed, False)
-    changed, detail = agents._unregister(entry)
+    changed, detail, backup = agents._unregister(entry)
     check("merge: unregister removed", changed, True)
     t2 = cfg.read_text(encoding="utf-8")
     check("merge: unregister keeps user providers",
@@ -276,6 +276,12 @@ with tempfile.TemporaryDirectory() as td:
         agents.cmd_register(["hermes"])
     out3 = buf3.getvalue()
     check("the 2nd run skips (stable)", "already points at the carrier" in out3, True)
+    # B2: the dedup write = backup + tmp + atomic replace (never write_text)
+    import glob as _glob
+    check("dedup left a timestamped backup",
+          bool(_glob.glob(str(dcfg) + ".frs-backup-*")), True)
+    check("no tmp file litter",
+          not _glob.glob(str(dcfg) + ".frs-*-tmp"), True)
 
 if fails:
 

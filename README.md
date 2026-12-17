@@ -75,6 +75,17 @@ still being written. When availability matters more than model
 identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
 `loose-hopper` — which hop across every lane that fits.
 
+Every `/v1/models` row also carries a chat-level **availability**
+verdict — `ok`, `dead`, or `unknown` — plus `last_checked`. A prober
+asks each model's own lane for a 1-token completion on a rotating
+cadence (one model per lane per cycle, so free-tier rate limits stay
+intact): `200` = ok, an explicit `404/410` = dead, anything transient
+(`429`/`5xx`/network) = unknown — a rate limit is never a verdict on a
+model. Two consecutive dead verdicts remove the position from the
+roster and the failover pool; a later live answer restores it. Dead
+positions never vanish silently — the removal is logged, and the
+`availability` field is what your picker sees before you pick.
+
 <details>
 <summary><strong>Supported clients</strong> — the installer registers itself into every one it detects; <code>frs agents scan</code> shows the live matrix</summary>
 

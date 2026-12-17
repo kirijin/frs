@@ -48,10 +48,18 @@ nothing to leak.
 - `templates/rules.json` — shape regexes; `exact` section ships EMPTY.
 - `templates/catalog.json` — composite model table (priority order =
   picker order), key_env resolution, discovery config.
-- `templates/routes.json` — path prefix -> upstream.
+- `templates/routes.json` — path prefix -> upstream. A target ending in
+  `/v1` marks a STRIP_V1 lane: the client's `/v1` prefix is stripped
+  per hop instead of forwarded (lanes that serve the API without it).
 - `templates/redact-proxy.service` — systemd user unit.
 - `references/leak-context-sweep.md` — the leak-context sweep that produced
   the shape set, with the accepted-uncovered list.
+
+Roster honesty: every `/v1/models` row carries `availability`
+(`ok`/`dead`/`unknown`) and `last_checked` from a per-model chat
+prober (one model per lane per cycle; 200=ok, 404/410=dead,
+transient=unknown). Two consecutive dead verdicts prune the position
+(roster + failover pool); a live answer restores it.
 
 ## Deploy
 
