@@ -2,3 +2,4 @@
 canaries.json
 .compact_runner.py
 .manifest-mutant/
+reach.json

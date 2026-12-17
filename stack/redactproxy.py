@@ -912,13 +912,16 @@ def _dead_gate(streak):
 def _passive_verdict(mid, code):
     """S3: real traffic is free evidence — record its outcome into the same
     verdict store, tagged passive. The Envoy pairing rule: passive evidence
-    ejects, active probes un-eject. A passive 200 refreshes the ok verdict
-    (and clears a chat_dead/missing prune state); a passive 404/410 accrues
-    the dead streak exactly like an active one; transient codes are recorded
-    as unknown and never prune. The _apply_reach_verdict contract carries
-    the persistence."""
+    ejects, active probes un-eject. Classification boundary: 200 refreshes
+    ok; 404/410 accrue the dead streak (the upstream says the model does
+    not exist); **auth/quota codes (401/403/429) are LANE trouble, not
+    model evidence** — a lane-key hiccup must not prune a working model,
+    so they record unknown; other codes (500/502/503/504/transport) also
+    stay unknown. The _apply_reach_verdict contract carries persistence."""
     if not mid or mid not in CATALOG_MODELS:
         return
+    if code in (401, 403, 429):
+        code = 0   # lane-trouble class: recorded unknown, never a dead strike
     if _apply_reach_verdict(mid, code):
         # the request path has no save loop of its own - persist here or the
         # passive verdict lives in memory until the next reach-cycle save
