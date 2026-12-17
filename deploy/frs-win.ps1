@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo   = if ($env:FRS_REPO) { $env:FRS_REPO } else { 'kirijin/frs' }
-$Ref    = if ($env:FRS_REF)  { $env:FRS_REF }  else { 'v1.3.3' }
+$Ref    = if ($env:FRS_REF)  { $env:FRS_REF }  else { 'v1.3.4' }
 $Root   = Join-Path $env:USERPROFILE '.redact-proxy'
 $ConfD  = Join-Path $env:USERPROFILE '.config\frs'
 $EnvF   = Join-Path $ConfD '.env'
