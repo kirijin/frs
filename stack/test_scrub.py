@@ -150,10 +150,30 @@ check("T-c SHELL survives", env_fixtures[1] in out9, True)
 check("T-c HOME survives", env_fixtures[2] in out9, True)
 
 # ---- I: runtime identity facts ------------------------------------------
-outi = rt("run on " + host + " in " + home + "/src")
-check("I hostname scrubbed", host in outi, False)
-check("I home -> ~", home in outi, False)
-check("I ~ present", "~/src" in outi, True)
+out_i = rt("run on " + host + " in " + home + "/src")
+check("I hostname scrubbed", host in out_i, False)
+check("I home -> ~", home in out_i, False)
+check("I ~ present", "~/src" in out_i, True)
+
+# ---- I-b: hyphenated path components stay intact ------------------------
+saved_user = os.environ.get("USER")
+os.environ["USER"] = "alice"
+try:
+    rules = rp.runtime_rules()
+    user_rules = [rx for rx, value, ph in rules if value == "alice" and ph == "[USER]"]
+    check("I-b username rule present", bool(user_rules), True)
+    rx = user_rules[0] if user_rules else None
+    check("I-b hyphenated component survives",
+          rx is None or rx.search("alice-research") is None, True)
+    check("I-b standalone username still scrubbed",
+          rx is not None and rx.search("user alice runs") is not None, True)
+    check("I-b path component still scrubbed",
+          rx is not None and rx.search("/home/alice/src") is not None, True)
+finally:
+    if saved_user is None:
+        os.environ.pop("USER", None)
+    else:
+        os.environ["USER"] = saved_user
 
 # ---- P1: idempotency -----------------------------------------------------
 mixed2 = ("mail " + e1 + " gw " + ip1 + " key " + secrets[0] + " sha " + sha1

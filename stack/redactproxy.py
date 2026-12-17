@@ -383,7 +383,10 @@ def runtime_rules():
         if isinstance(v, str) and len(v) > 2 and v not in seen:
             seen.add(v)
             uniq.append((v, ph))
-    return [(re.compile(r"(?<!\w)" + re.escape(v) + r"(?!\w)"), v, ph)
+    # Do not split hyphenated path/name components: a plain \w boundary
+    # turns `<user>-research` into `[USER]-research` and breaks skill/file
+    # paths the model needs to read.
+    return [(re.compile(r"(?<![\w-])" + re.escape(v) + r"(?![\w-])"), v, ph)
             for v, ph in uniq]
 
 

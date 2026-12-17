@@ -2,7 +2,7 @@
 name: redact-proxy
 description: "Use when deploying or extending the local redaction proxy for cloud LLM egress."
 category: devops
-version: 1.1.1
+version: 1.1.2
 author: Hermes Agent
 license: MIT
 metadata:
@@ -139,8 +139,10 @@ the expected rule hits before trusting the lane.
 - Upstream base paths matter: freeinf needs `/v1` in its effective URL;
   local bridges must not get a doubled `/v1`. Probe the chain before
   trusting a route.
-- Runtime identity rules use `(?<!\w)...(?!\w)` lookarounds, not `\b` —
-  values like `#1 SMP ...` break `\b` and silently stop matching.
+- Runtime identity rules use hyphen-safe lookarounds,
+  `(?<![\w-])... (?![\w-])`, not `\b`: `\b` splits `user-research` into
+  `[USER]-research` (breaking skill and file paths), and values like
+  `#1 SMP ...` break `\b` and silently stop matching.
 - The audit log counts only rule HITS — a miss is invisible in it by
   definition. An offline sampled-payload screen (NER or decision model)
   is the structural fix; keep it OFF the request path.
