@@ -67,6 +67,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import sys
@@ -827,6 +828,16 @@ REACH_DEAD_STREAK = int(os.environ.get("REDACT_REACH_DEAD_STREAK", "2"))
 REACH_DEAD_RECHECK = int(os.environ.get("REDACT_REACH_DEAD_RECHECK", "300"))
 REACH_STATE = {}            # mid -> {"ok": bool|None, "code": int, "ts": float}
 _REACH_LOCK = threading.Lock()
+# S4: a transport-level failure (code 0: timeout/reset/refused) means the
+# LANE is unreachable - probing more models on it just burns the cycle.
+# Suspend the lane's model probes for a cooldown; any later success clears
+# it. In-memory on purpose: a restart re-probes anyway.
+LANE_SUSPEND = {}           # route -> until_ts (monotonic-style: time.time based)
+LANE_SUSPEND_S = int(os.environ.get("REDACT_LANE_SUSPEND_S", "900"))
+# S1: a transient/unknown verdict is the middle band - the lane was having
+# a moment. Re-verify soon (30 min) instead of letting the annotation sit
+# unknown for the full 6h TTL.
+REACH_UNKNOWN_RECHECK = int(os.environ.get("REDACT_REACH_UNKNOWN_RECHECK", "1800"))
 
 
 def load_reach():
@@ -865,8 +876,12 @@ def _probe_model_chat(mid):
     if route not in ROUTES or route == "hop":
         return None
     base = ROUTES[route]
+    # S8: nonce the content — identical payloads are a bot fingerprint AND
+    # get edge-cached (the pollinations trap served a cached 200 for a
+    # model that 400s), so a nonce makes every probe unique.
     body = json.dumps({"model": um or mid, "max_tokens": 1,
-                       "messages": [{"role": "user", "content": "OK"}]}).encode()
+                       "messages": [{"role": "user",
+                                     "content": "Reply OK %s" % secrets.token_hex(3)}]}).encode()
     # one URL-shape authority: _hop_rest strips the client's /v1 exactly
     # for the lanes that serve the API without it
     req = urllib.request.Request(base.rstrip("/") + _hop_rest(route, "/v1/chat/completions"),
@@ -883,6 +898,31 @@ def _probe_model_chat(mid):
         return e.code
     except Exception:
         return 0
+
+
+def _dead_gate(streak):
+    """S2: escalating dead re-check cadence (the Envoy ejection-time shape):
+    each consecutive dead verification doubles the wait, capped at 1h. A
+    200 resets the streak, which resets the cadence to the base — flappers
+    recover to fast probing, corpses settle into an hourly confirmation."""
+    over = max(0, streak - REACH_DEAD_STREAK)
+    return min(REACH_DEAD_RECHECK * (2 ** over), 3600)
+
+
+def _passive_verdict(mid, code):
+    """S3: real traffic is free evidence — record its outcome into the same
+    verdict store, tagged passive. The Envoy pairing rule: passive evidence
+    ejects, active probes un-eject. A passive 200 refreshes the ok verdict
+    (and clears a chat_dead/missing prune state); a passive 404/410 accrues
+    the dead streak exactly like an active one; transient codes are recorded
+    as unknown and never prune. The _apply_reach_verdict contract carries
+    the persistence."""
+    if not mid or mid not in CATALOG_MODELS:
+        return
+    if _apply_reach_verdict(mid, code):
+        # the request path has no save loop of its own - persist here or the
+        # passive verdict lives in memory until the next reach-cycle save
+        save_reach()
 
 
 def _apply_reach_verdict(mid, code):
@@ -943,16 +983,30 @@ def _reach_cycle():
         route, _um = CATALOG_MODELS[mid]
         if route in lanes_this_cycle:
             continue          # one model per lane per cycle: the free-lane limits
+        if time.time() < LANE_SUSPEND.get(route, 0):
+            continue          # S4: the lane just transport-failed - cooldown
         entry = REACH_STATE.get(mid, {})
         dead_suspect = entry.get("dead_streak", 0) > 0
         if not dead_suspect and not _lane_up(route):
             continue          # the lane is down - the lane health owns that verdict
-        gate = REACH_TTL if not dead_suspect else REACH_DEAD_RECHECK
+        if dead_suspect:
+            gate = _dead_gate(entry.get("dead_streak", 0))
+        elif entry.get("ok") is None and entry.get("ts", 0):
+            gate = REACH_UNKNOWN_RECHECK   # S1: the middle band re-verifies soon
+        else:
+            gate = REACH_TTL
         if now - entry.get("ts", 0) < gate:
             continue          # the verdict is fresh (the dead re-verify faster)
         code = _probe_model_chat(mid)
         if code is None:
             continue
+        if code == 0:
+            # S4: transport failure - suspend the lane, skip its siblings
+            LANE_SUSPEND[route] = time.time() + LANE_SUSPEND_S
+            print(f"redactproxy: reach suspended lane {route!r} for "
+                  f"{LANE_SUSPEND_S}s (transport failure)", flush=True)
+        else:
+            LANE_SUSPEND.pop(route, None)   # the lane answered - clear it
         lanes_this_cycle.add(route)
         probed += 1
         if _apply_reach_verdict(mid, code):
@@ -1212,6 +1266,8 @@ def union_models_response():
             label += f" AG-{ag}"
         row = {"id": label, "object": "model", "owned_by": route, "availability": row_availability,
                "last_checked": int(REACH_STATE[mid]["ts"]) if row_availability else None,
+               "availability_age_s": (int(time.time() - REACH_STATE[mid]["ts"])
+                                      if row_availability else None),
                "context_length": ctx, "ctx_source": src}
         if entry.get("max_out"):
             row["max_completion_tokens"] = entry["max_out"]
@@ -1610,10 +1666,12 @@ class Handler(BaseHTTPRequestHandler):
                         rhdrs["X-Redact-Failover"] = f"{primary_mid} -> {mid or route}"
                     self._relay(status, payload, rhdrs)
                     audit(route + hop_rest, hits, len(b2), status, b2, attempt, model=mid)
+                    _passive_verdict(mid, status)   # S3: real traffic = free evidence
                     last_status, last_err = status, None
                     break
             except urllib.error.HTTPError as e:
                 audit(route + hop_rest, hits, len(b2), e.code, b2, attempt, model=mid)
+                _passive_verdict(mid, e.code)       # S3: a named upstream error is evidence
                 if e.code == 400 and isinstance(mid, str) and route not in retried_400:
                     retried_400.add(route)
                     queue.insert(idx, (mid, route, um))   # same lane once more

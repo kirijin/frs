@@ -150,6 +150,9 @@ try:
     out["hop_rest_strip_models"] = rp._hop_rest("strip", "/v1/models")
     out["hop_rest_v1_models"] = rp._hop_rest("big", "/v1/models")
     out["hop_rest_plain"] = rp._hop_rest("big", "/chat/completions")
+    # S2: the escalating dead re-check ladder (300s base, x2 per consecutive
+    # dead past the prune threshold, capped at 1h)
+    out["dead_gate"] = [rp._dead_gate(s) for s in (2, 3, 4, 5, 6, 7, 0)]
 except Exception as e:
     out["reach_error"] = str(e)[:120]
 print(json.dumps(out))
@@ -279,6 +282,11 @@ with tempfile.TemporaryDirectory() as td:
     check("strip lane models rest", g["hop_rest_strip_models"], "/models")
     check("non-strip lane models rest", g["hop_rest_v1_models"], "/v1/models")
     check("plain path untouched", g["hop_rest_plain"], "/chat/completions")
+    # S2: the ladder — 300s at the prune threshold, doubling, 1h cap, and
+    # a model with no dead history is not a dead-suspect at all (gate 300
+    # is irrelevant: the caller gates on REACH_TTL for streak 0)
+    check("dead gate ladder",
+          g["dead_gate"], [300, 600, 1200, 2400, 3600, 3600, 300])
 
 if fails:
     print("GUARD FAIL")
