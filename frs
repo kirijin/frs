@@ -380,7 +380,15 @@ install_carrier() {
     if ! ( cd "$CARRIER_DIR" && python3 "$g" >/dev/null 2>&1 ); then
       fail "$g regression failed — previous version kept live"
       rm -f "$CARRIER_DIR/redactproxy.py"
-      [ "$prev" = "1" ] && mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
+      if [ "$prev" = "1" ]; then
+        mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
+      else
+        # RT35: a VIRGIN install has no previous version - deleting the
+        # staged copy left the unit pointing at a missing file. Keep it
+        # for inspection; the /__health check below fails loudly.
+        cp "$CACHE/src/stack/redactproxy.py" "$CARRIER_DIR/redactproxy.py"
+        warn "virgin install: the staged copy stays despite the failed gate"
+      fi
       return
     fi
     ok "$g passes"

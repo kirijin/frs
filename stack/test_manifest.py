@@ -83,18 +83,27 @@ check("M3 rules merge present", 'live.get("exact", {})' in src, True)
 check("M3 key_shapes refresh present", 'f == "key_shapes.json"' in src, True)
 
 # M4: ci.yml compiles every runtime+test file and runs every gate
+# (checkout layouts only - the installed flat dir has no .github/ tree;
+# RT35: the checks SKIP there instead of failing the installed-layout
+# gate battery that RT31 runs at install time)
 _ci_candidates = [REPO.parent / ".github" / "workflows" / "ci.yml",
                   pathlib.Path.home() / "src" / "frs" / ".github" / "workflows" / "ci.yml"]
 _ci_path = next((c for c in _ci_candidates if c.is_file()), None)
-ci = _ci_path.read_text() if _ci_path else ""
-compile_m = re.search(r"python3 -m py_compile (.+)", ci)
-check("M4 ci compile step present", compile_m is not None, bool(_ci_path))
-if compile_m:
-    compiled = compile_m.group(1).split()
-    for f in runtime + tests:
-        check("M4 ci compiles %s" % f, ("stack/" + f) in compiled, True)
-for g in gates:
-    check("M4 ci runs %s" % g, ("python3 stack/" + g) in ci, True)
+if _ci_path is None:
+    # RT35: the installed flat layout has no .github/ tree - the ci-parity
+    # checks are checkout-only and SKIP here instead of failing the
+    # installed-layout gate battery that RT31 runs at install time
+    check("M4 ci.yml absent from this layout - skipped", True, True)
+else:
+    ci = _ci_path.read_text()
+    compile_m = re.search(r"python3 -m py_compile (.+)", ci)
+    check("M4 ci compile step present", compile_m is not None, True)
+    if compile_m:
+        compiled = compile_m.group(1).split()
+        for f in runtime + tests:
+            check("M4 ci compiles %s" % f, ("stack/" + f) in compiled, True)
+    for g in gates:
+        check("M4 ci runs %s" % g, ("python3 stack/" + g) in ci, True)
 
 # M6: the manifest equals the canonical contract (any drift from the
 # agreed gates/files fails here - the seeded-mutation lesson)
@@ -107,9 +116,11 @@ check("M6 tests == canonical", tests,
       ["test_ordering.py", "test_failover_guard.py", "test_compaction.py",
        "test_agents.py", "test_scrub.py", "test_manifest.py"])
 
-# M5: the repo tree contains every listed file
+# M5: the tree contains every listed file (the installed flat layout
+# keeps smoke.py under scripts/ - RT35: both locations count)
 for f in runtime + tests + ["manifest.json"]:
-    check("M5 exists %s" % f, (REDSRC / f).is_file(), True)
+    _present = (REDSRC / f).is_file() or (REDSRC / "scripts" / f).is_file()
+    check("M5 exists %s" % f, _present, True)
 # the layout-aware template check: the repo checkout = templates/ subdir,
 # the deployed flat dir = the file sits beside the runtime files
 tpl_dir = REDSRC / "templates" if (REDSRC / "templates").is_dir() else REDSRC
