@@ -14,7 +14,8 @@
   "smoke.py",
   "agentic-probe.py",
   "agents.py",
-  "gen_key_shapes.py"
+  "gen_key_shapes.py",
+  "ctx-probe.py"
  ],
  "test_files": [
   "test_ordering.py",

@@ -376,6 +376,64 @@ try:
 except Exception as e:
     out["rt22_model"] = "audit-read-fail:%s" % type(e).__name__
 
+# RT34 (R10): the relay contract END-TO-END with the REAL CarrierServer
+# and a REAL client. The RT15/RT22 drives mock _relay - which is how the
+# list/dict mismatch hid for five rounds: every forwarded response died
+# mid-write (success swallowed into a glued 200+502 stream, error reset
+# bare). A forwarded 200 must arrive complete and parseable; a
+# forwarded error must arrive with its body.
+import socket as _socket
+import threading as _th2
+from http.server import BaseHTTPRequestHandler as _BH2
+from http.server import ThreadingHTTPServer as _TH2
+class _Up(_BH2):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        data = b'{"choices":[{"message":{"content":"stub-ok"},"finish_reason":"stop"}]}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+    def do_DELETE(self):
+        self.send_response(409)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", "20")
+        self.end_headers(); self.wfile.write(b'{"e":"conflict-xyz-00"}')
+_upsrv = _TH2(("127.0.0.1", 0), _Up)
+_th2.Thread(target=_upsrv.serve_forever, daemon=True).start()
+_up_port = _upsrv.server_address[1]
+rp.ROUTES["/up"] = "http://127.0.0.1:%d" % _up_port
+rp.ROUTES["up"] = "http://127.0.0.1:%d" % _up_port
+rp.CATALOG_MODELS["up-model"] = ("up", "up-model")
+_cs = rp.CarrierServer(("127.0.0.1", 0), rp.Handler)
+_th2.Thread(target=_cs.serve_forever, daemon=True).start()
+_cs_port = _cs.server_address[1]
+def _client34(raw, timeout=10):
+    s = _socket.create_connection(("127.0.0.1", _cs_port), timeout=timeout)
+    s.sendall(raw); s.settimeout(timeout)
+    buf = b""
+    while True:
+        d = s.recv(65536)
+        if not d: break
+        buf += d
+    s.close()
+    return buf
+_upbody = json.dumps({"model": "up-model",
+                      "messages": [{"role": "user", "content": "hi"}]}).encode()
+_r34a = _client34(b"POST /up/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+                  b"Connection: close\r\n"
+                  b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+                  % (len(_upbody), _upbody))
+out["rt34_200"] = [_r34a.split(b"\r\n")[0].decode(errors="replace"),
+                   b"stub-ok" in _r34a]
+_r34b = _client34(b"DELETE /up/v1/models/x HTTP/1.1\r\nHost: x\r\n"
+                  b"Connection: close\r\n\r\n")
+out["rt34_err"] = [_r34b.split(b"\r\n")[0].decode(errors="replace"),
+                   b"conflict-xyz" in _r34b]
+
 print(json.dumps(out))
 '''
 
@@ -547,6 +605,10 @@ with tempfile.TemporaryDirectory() as td:
     check("RT22 rsplit keeps the full mid", g["rt22_rsplit"], "weird [mid")
     check("RT22 chain resolved to the full mid, not the default", 
           g["rt22_model"], "weird [mid")
+    check("RT34 forwarded 200 arrives complete (real relay)",
+          g["rt34_200"], ["HTTP/1.1 200 OK", True])
+    check("RT34 forwarded error arrives with its body (real relay)",
+          g["rt34_err"], ["HTTP/1.1 409 Conflict", True])
 
 if fails:
     print("GUARD FAIL")

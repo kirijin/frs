@@ -326,12 +326,30 @@ install_carrier() {
   step "${1:+[$1] }carrier: redact-proxy (:${PORT_CARRIER})"
   have python3 || { fail "python3 missing"; return; }
   mkdir -p "$CARRIER_DIR"
+  # RT31 (R10): the copy list is MANIFEST-driven (stack/manifest.json is
+  # the single source) - the hand list had drifted: a fresh install
+  # missed frsman.py, gen_key_shapes.py and 4 of the 6 gate files, so
+  # the full gate battery could never run there and the live tree
+  # could not byte-match the repo (the twins invariant).
+  cp "$CACHE/src/stack/manifest.json" "$CARRIER_DIR/manifest.json.new" 2>/dev/null || true
+  local mf="$CACHE/src/stack/manifest.json"
+  [ -f "$CARRIER_DIR/manifest.json.new" ] && mf="$CARRIER_DIR/manifest.json.new"
+  local rf tf
+  rf="$(python3 -c "import json;print(' '.join(json.load(open('$mf')).get('runtime_files',[])))" 2>/dev/null || echo "redactproxy.py smoke.py agents.py agentic-probe.py")"
+  tf="$(python3 -c "import json;print(' '.join(json.load(open('$mf')).get('test_files',[])))" 2>/dev/null || echo "test_ordering.py test_failover_guard.py")"
   cp "$CACHE/src/stack/redactproxy.py" "$CARRIER_DIR/redactproxy.py.new"
+  local rf_
+  for rf_ in $rf; do
+    [ "$rf_" = "redactproxy.py" ] && continue   # staged as .new for the gate swap
+    [ "$rf_" = "smoke.py" ] && continue         # lives under scripts/
+    cp "$CACHE/src/stack/$rf_" "$CARRIER_DIR/$rf_" 2>/dev/null || true
+  done
   cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/smoke.py" 2>/dev/null || {
     mkdir -p "$CARRIER_DIR/scripts"; cp "$CACHE/src/stack/smoke.py" "$CARRIER_DIR/scripts/"; }
-  cp "$CACHE/src/stack/test_ordering.py" "$CARRIER_DIR/" 2>/dev/null || true
-  cp "$CACHE/src/stack/test_failover_guard.py" "$CARRIER_DIR/" 2>/dev/null || true
-  cp "$CACHE/src/stack/agentic-probe.py" "$CARRIER_DIR/" 2>/dev/null || true
+  local tf_
+  for tf_ in $tf; do
+    cp "$CACHE/src/stack/$tf_" "$CARRIER_DIR/$tf_" 2>/dev/null || true
+  done
   cp "$CACHE/src/stack/agents.py" "$CARRIER_DIR/" 2>/dev/null || {
     fail "agents.py missing from the fetched tree - agent registration will be skipped"; }
   # per-machine configs are never clobbered by a reinstall: rules.json
@@ -353,23 +371,21 @@ install_carrier() {
   local prev=0
   [ -f "$CARRIER_DIR/redactproxy.py" ] && { mv "$CARRIER_DIR/redactproxy.py" "$CARRIER_DIR/redactproxy.py.prev"; prev=1; }
   mv "$CARRIER_DIR/redactproxy.py.new" "$CARRIER_DIR/redactproxy.py"
-  if ! ( cd "$CARRIER_DIR" && python3 test_ordering.py >/dev/null 2>&1 ); then
-    fail "ordering regression failed — previous version kept live"
-    rm -f "$CARRIER_DIR/redactproxy.py"
-    [ "$prev" = "1" ] && mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
-    return
-  fi
+  [ -f "$CARRIER_DIR/manifest.json.new" ] && mv "$CARRIER_DIR/manifest.json.new" "$CARRIER_DIR/manifest.json"
+  # the manifest gate battery (RT31: all six, not the two oldest) - on
+  # any failure the previous version goes back live
+  local g
+  for g in $tf; do
+    [ -f "$CARRIER_DIR/$g" ] || continue
+    if ! ( cd "$CARRIER_DIR" && python3 "$g" >/dev/null 2>&1 ); then
+      fail "$g regression failed — previous version kept live"
+      rm -f "$CARRIER_DIR/redactproxy.py"
+      [ "$prev" = "1" ] && mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
+      return
+    fi
+    ok "$g passes"
+  done
   rm -f "$CARRIER_DIR/redactproxy.py.prev"
-  ok "fleet-order regression passes"
-  # ctx-guard gate (skip silently on older trees without the test)
-  if [ -f "$CARRIER_DIR/test_failover_guard.py" ] && \
-     ! ( cd "$CARRIER_DIR" && python3 test_failover_guard.py >/dev/null 2>&1 ); then
-    fail "failover ctx-guard regression failed — previous version kept live"
-    rm -f "$CARRIER_DIR/redactproxy.py"
-    [ "$prev" = "1" ] && mv "$CARRIER_DIR/redactproxy.py.prev" "$CARRIER_DIR/redactproxy.py"
-    return
-  fi
-  [ -f "$CARRIER_DIR/test_failover_guard.py" ] && ok "failover ctx-guard regression passes" || true
   ensure_unit_dir
   local unit="$UNIT_DIR/redact-proxy.service"
   cat > "$unit.tmp" <<EOF
@@ -471,7 +487,7 @@ install_gsb() {
         "https://github.com/azrinaldi/gemini-stealth-bridge/releases/download/${ver}/${asset}" \
       && curl -fsSL --retry 2 -o "$tmp/SHA256SUMS" \
         "https://github.com/azrinaldi/gemini-stealth-bridge/releases/download/${ver}/SHA256SUMS"; then
-      if ( cd "$tmp" && grep "${asset}" SHA256SUMS > one.sums && sha256sum --check one.sums >/dev/null 2>&1 ); then
+      if ( cd "$tmp" && grep -E "  ${asset}\$" SHA256SUMS > one.sums && sha256sum --check one.sums >/dev/null 2>&1 ); then
         { rm -f "$bin"; install -m 755 "$tmp/$asset" "$bin"; } && ok "gsb ${ver} installed (SHA256 verified)"
         ok_dl=1; rm -rf "$tmp"; break
       else
@@ -1151,7 +1167,6 @@ cmd_install() {
   rm -f "$HOME/.local/bin/frs"
   local frs_src="$CACHE/src/frs"; [ -f "$frs_src" ] || frs_src="$CACHE/src/frs.sh"
   install -m 755 "$frs_src" "$HOME/.local/bin/frs.tmp" \
-    && mv "$HOME/.local/bin/frs.tmp" "$HOME/.local/bin/frs" \
     && mv "$HOME/.local/bin/frs.tmp" "$HOME/.local/bin/frs" \
     && ok "CLI staged: ~/.local/bin/frs (use it for all stack management)" \
     || warn "could not stage ~/.local/bin/frs"

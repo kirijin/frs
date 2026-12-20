@@ -102,7 +102,7 @@ check("M6 templates == canonical", templates,
       ["catalog.json", "routes.json", "rules.json", "key_shapes.json"])
 check("M6 runtime == canonical", runtime,
       ["redactproxy.py", "frsman.py", "smoke.py", "agentic-probe.py",
-       "agents.py", "gen_key_shapes.py"])
+       "agents.py", "gen_key_shapes.py", "ctx-probe.py"])
 check("M6 tests == canonical", tests,
       ["test_ordering.py", "test_failover_guard.py", "test_compaction.py",
        "test_agents.py", "test_scrub.py", "test_manifest.py"])

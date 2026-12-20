@@ -1855,11 +1855,22 @@ class Handler(BaseHTTPRequestHandler):
                 send_obj["model"] = um
             b2 = json.dumps(send_obj).encode() if send_obj is not None else body
             base = ROUTES.get(route, route)  # name -> target; URLs pass through
+            if not base.startswith(("http://", "https://")):
+                # RT33 (R10): a catalog route with no routes.json entry
+                # built a RELATIVE url - urllib raised a bare ValueError
+                # OUTSIDE the try below and the handler thread died with
+                # a connection reset, bypassing the 502 contract. A
+                # schemeless target is a dead lane: name it and fail over.
+                audit(f"{route}{hop_rest}", {"skipped": "no_route_target"},
+                      0, 0, b"", attempt, model=mid)
+                last_status, last_err = 0, \
+                    "route %r has no target in routes.json" % route
+                continue
             url = base.rstrip("/") + hop_rest
             req = urllib.request.Request(url, data=b2 or None, method=method)
-            for k, v in _outbound_headers(self.headers.items(), route, mid):
-                req.add_header(k, v)
             try:
+                for k, v in _outbound_headers(self.headers.items(), route, mid):
+                    req.add_header(k, v)
                 with _OPENER.open(req, timeout=300) as resp:
                     payload = resp.read(MAX_RESPONSE_BYTES + 1)
                     if len(payload) > MAX_RESPONSE_BYTES:
@@ -1935,7 +1946,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _relay(self, status, payload, headers):
         self.send_response(status)
-        for k, v in headers.items():
+        # RT34 (R10): the two forwarded-response call sites pass the LIST
+        # from _scrub_relay_headers while the local paths pass a dict -
+        # .items() on the list raised AttributeError and killed the
+        # handler mid-write on EVERY forwarded response (success crashes
+        # were swallowed by the failover except: the client got a glued
+        # 200+502 stream audited as 502; error crashes reset the
+        # connection). Normalize both shapes.
+        items = headers.items() if isinstance(headers, dict) else headers
+        for k, v in items:
             if k.lower() in HOP_HEADERS or k.lower() == "content-encoding":
                 continue
             self.send_header(k, v)
