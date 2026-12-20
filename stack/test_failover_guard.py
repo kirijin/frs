@@ -17,11 +17,25 @@ Contracts under test:
   RT13 The client body read is bounded: a negative (read until EOF),
       over-cap or unparseable Content-Length is a named 413 and NEVER
       reaches rfile.read; a bounded body reads exactly its length.
+  RT14 Exact-rule hit NAMES are hashed: the audit ledger never carries
+      the identity value it redacted ("never the content itself").
+  RT15 Upstream redirects are followed only within the lane's own
+      origin: a cross-origin 3xx never receives the Authorization the
+      carrier attaches, and surfaces to the client instead.
+  RT16 Transfer-Encoding requests are refused with a named 400: a
+      chunked body was silently dropped and desynced the socket.
+  RT17 The handler carries a client-socket timeout (no forever-parked
+      threads on idle/stalled connections).
+  RT18 Catalog snapshots are taken under the discover lock (request
+      threads cannot die on 'dictionary changed size during iteration').
+  RT19 Reach annotations read the ORIGINAL mid - a redacted display id
+      keeps its availability row.
 
 Runs the proxy module in subprocesses against a synthetic fixture catalog
 (REDSRC override for CI, default = the installed carrier), like
 test_ordering.py.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -40,6 +54,8 @@ FIXTURES = {
             {"id": "equal1", "route": "small2", "upstream_model": "equal1",
              "context_length": 1048576},
             {"id": "unknown1", "route": "zeta", "upstream_model": "unknown1"},
+            {"id": "leakme-token-model", "route": "zeta",
+             "upstream_model": "leakme-token-model"},
             {"id": "mirror/big1", "route": "mirror",
              "upstream_model": "big1"},
             {"id": "mirror-stale/big1", "route": "mirror2",
@@ -59,7 +75,9 @@ FIXTURES = {
                     "/mirror": "https://mirror.example",
                     "/mirror2": "https://mirror2.example",
                     "/strip": "https://strip.example/v1"},
-    "rules.json": {"_doc": "fixture", "exact": {}, "shapes": []},
+    "rules.json": {"_doc": "fixture",
+                   "exact": {"leakme-token": {"ph": "[X]"}},
+                   "shapes": []},
 }
 
 RUNNER = r'''
@@ -132,6 +150,13 @@ try:
     ids_only = [r["id"] for r in rows]
     out["dead_sinks"] = ids_only.index("small1 [small] 262K") > ids_only.index("big1 [big] 1M")
     out["reach_summary"] = rp.reach_summary()
+    # RT19: a redacted display id keeps its availability annotation - the
+    # lookup must use the ORIGINAL mid, not the redacted label
+    rp.REACH_STATE["leakme-token-model"] = {"ok": True, "code": 200, "ts": _t.time()}
+    _rows19 = json.loads(rp.union_models_response())["data"]
+    _x19 = [r for r in _rows19 if r["id"].startswith("[X]-model")]
+    out["rt19_present"] = bool(_x19)
+    out["rt19_availability"] = _x19[0].get("availability") if _x19 else None
     # reach cleaning: a dead streak prunes, a live verdict un-prunes
     rp.PRUNE_STATE.clear(); rp.PRUNED_ACTIVE.clear()
     out["clean_no_prune_streak1"] = rp._apply_reach_verdict("small1", 404)
@@ -173,11 +198,13 @@ class _SpyBody:
         self.calls.append(n)
         return self._buf.read(n)
 
-def _rt13(cl, body=b"", method="GET"):
+def _drive(cl, body=b"", method="GET", extra=None):
     h = rp.Handler.__new__(rp.Handler)
     msg = _email.message.Message()
     if cl is not None:
         msg["Content-Length"] = cl
+    for k, v in (extra or {}).items():
+        msg[k] = v
     h.headers = msg
     h.rfile = _SpyBody(body)
     h.path = "/v1/models"          # served locally — no upstream
@@ -188,19 +215,136 @@ def _rt13(cl, body=b"", method="GET"):
         h._forward(method)                # the runner's JSON stdout
     return h.rfile.calls, relayed, sink.getvalue()
 
-calls, relayed, named = _rt13(str(rp.MAX_REQUEST_BYTES + 1))
+calls, relayed, named = _drive(str(rp.MAX_REQUEST_BYTES + 1))
 out["rt13_cap"] = (calls,
                    relayed[0][0] if relayed else None,
                    json.loads(relayed[0][1])["error"]["type"] if relayed else None,
                    "request body refused" in named)
-calls, relayed, named = _rt13("-1")     # read(-1) reads until EOF = unbounded
+calls, relayed, named = _drive("-1")     # read(-1) reads until EOF = unbounded
 out["rt13_neg"] = (calls, relayed[0][0] if relayed else None,
                    "request body refused" in named)
-calls, relayed, named = _rt13("garbage")
+calls, relayed, named = _drive("garbage")
 out["rt13_garbage"] = (calls, relayed[0][0] if relayed else None,
                        "request body refused" in named)
-calls, relayed, named = _rt13("5", b"hello")
+calls, relayed, named = _drive("5", b"hello")
 out["rt13_pass"] = (calls, relayed[0][0] if relayed else None, named)
+
+# ---- R5 (2026-12-20): RT14/RT15/RT16/RT17/RT18 --------------------------
+# RT14: hit names never carry the identity value itself
+hits14 = {}
+out["rt14_redacted"] = rp.redact_text("hello leakme-token", hits14)
+out["rt14_hit_names"] = sorted(k for k in hits14 if k.startswith("exact:"))
+out["rt14_value_absent"] = all("leakme-token" not in k for k in hits14)
+
+# RT16: Transfer-Encoding is refused with a named 400 before any read
+calls, relayed, named = _drive(None, method="POST",
+                               extra={"Transfer-Encoding": "chunked",
+                                      "Content-Type": "application/json"})
+out["rt16_te"] = (calls, relayed[0][0] if relayed else None,
+                  json.loads(relayed[0][1])["error"]["type"] if relayed else None,
+                  "Transfer-Encoding" in named)
+
+# RT17: the handler carries a client-socket timeout (default pinned)
+out["rt17_timeout"] = rp.Handler.timeout
+
+# RT18: snapshots are plain lists equivalent to the live table
+out["rt18_snapshot"] = (isinstance(rp._catalog_snapshot(), list)
+                        and dict(rp._catalog_snapshot())
+                        == dict(rp.CATALOG_MODELS.items()))
+
+# RT15: redirects are followed only within the lane origin. Real loopback
+# servers: a redirector that 302s wherever X-Redir-To says, and a
+# collector that records every hit. The Authorization the carrier
+# attaches must NEVER reach the collector on another origin.
+import threading as _th, urllib.request as _ur, urllib.error as _ue
+from http.server import BaseHTTPRequestHandler as _BH
+from http.server import ThreadingHTTPServer as _TH
+_hits15 = []
+class _Hop(_BH):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        _hits15.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+class _Redir(_BH):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/local":
+            # same-origin redirect target: terminate with a 200 here -
+            # urllib re-sends the ORIGINAL headers on the followed
+            # request (X-Redir-To included), so a second redirector hop
+            # would loop forever
+            _hits15.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+            return
+        self.send_response(302)
+        self.send_header("Location",
+                         _rbase + "/local" if self.path == "/near"
+                         else self.headers.get("X-Redir-To", ""))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_POST = do_GET
+def _mk(handler):
+    s = _TH(("127.0.0.1", 0), handler)
+    _th.Thread(target=s.serve_forever, daemon=True).start()
+    return s.server_address[1]
+_rport, _cport = _mk(_Redir), _mk(_Hop)
+_rbase = "http://127.0.0.1:%d" % _rport
+
+def _open15(target, dest):
+    r = _ur.Request(target, headers={"User-Agent": "guard-probe",
+                                    "X-Redir-To": dest})
+    r.add_header("Authorization", "Bearer " + "z" * 6)
+    try:
+        with rp._OPENER.open(r, timeout=5):
+            return "followed"
+    except _ue.HTTPError as e:
+        return "httperror:%d" % e.code
+    except Exception as e:
+        return "err:%s" % type(e).__name__
+
+_collect15 = "http://127.0.0.1:%d/collect" % _cport
+_n = len(_hits15)
+out["rt15_cross"] = _open15(_rbase + "/away", _collect15)
+out["rt15_cross_hits"] = len(_hits15) - _n      # the other origin is NOT reached
+_n = len(_hits15)
+out["rt15_same"] = _open15(_rbase + "/near", _rbase + "/local")
+out["rt15_same_hits"] = len(_hits15) - _n       # the same origin follows
+
+# RT15 end-to-end through _forward: a chat POST to the hostile lane with
+# a configured lane key - the 302 surfaces to the client, the collector
+# on the other origin stays silent.
+rp.ROUTE_KEYS["lane1"] = "sk-test-" + "0f0f"
+rp.ROUTES["/lane1"] = _rbase
+rp.ROUTES["lane1"] = _rbase
+_body15 = json.dumps({"model": "m1",
+                      "messages": [{"role": "user", "content": "hi"}]}).encode()
+_h15 = rp.Handler.__new__(rp.Handler)
+_m15 = _email.message.Message()
+_m15["Content-Type"] = "application/json"
+_m15["Content-Length"] = str(len(_body15))
+_h15.headers = _m15
+_h15.rfile = _SpyBody(_body15)
+_h15.path = "/lane1/v1/chat/completions"
+# the redirect target rides a request header; _outbound_headers passes
+# it through, so the hostile lane knows where to 302
+_h15.headers["X-Redir-To"] = _collect15
+_relayed15 = []
+_h15._relay = lambda s, p, hh: _relayed15.append((s, p))
+_n = len(_hits15)
+_sink15 = _io.StringIO()
+with _ctxlib.redirect_stdout(_sink15):
+    _h15._forward("POST")
+out["rt15_fwd"] = (_relayed15[0][0] if _relayed15 else None,
+                   len(_hits15) - _n)
+
 print(json.dumps(out))
 '''
 
@@ -284,6 +428,10 @@ with tempfile.TemporaryDirectory() as td:
     check("the recovered back on the roster", g["clean_back_in_roster"], True)
     check("the transient 5xx never prunes", g["clean_5xx_never_prunes"], True)
 
+    # ---- RT19: redacted display id keeps its availability row ----
+    check("RT19 redacted id present on roster", g["rt19_present"], True)
+    check("RT19 redacted id availability via original mid",
+          g["rt19_availability"], "ok")
 
     # ---- F2: hoppers — the only model hopping ----
     h = g   # the out dict: hop256/hop1m/hoploose inside
@@ -346,10 +494,30 @@ with tempfile.TemporaryDirectory() as td:
     check("RT13 bounded body reads exactly its length, serves locally",
           g["rt13_pass"], [[5], 200, ""])
 
+    # ---- R5: RT14 hashed hit names, RT15 origin-scoped redirects,
+    # RT16 named Transfer-Encoding refusal, RT17 client timeout,
+    # RT18 locked catalog snapshots ----
+    rt14_expected = "exact:" + hashlib.sha256(b"leakme-token").hexdigest()[:12]
+    check("RT14 exact rule still redacts", g["rt14_redacted"], "hello [X]")
+    check("RT14 hit name is the value hash", g["rt14_hit_names"], [rt14_expected])
+    check("RT14 hit names carry no identity value", g["rt14_value_absent"], True)
+    check("RT16 TE: no read, named 400 refusal", g["rt16_te"],
+          [[], 400, "redactproxy_unsupported_framing", True])
+    check("RT17 handler client-socket timeout pinned", g["rt17_timeout"], 75)
+    check("RT18 snapshot is a locked list copy", g["rt18_snapshot"], True)
+    check("RT15 cross-origin 3xx refused", g["rt15_cross"], "httperror:302")
+    check("RT15 cross-origin target never reached", g["rt15_cross_hits"], 0)
+    check("RT15 same-origin redirect follows", g["rt15_same"], "followed")
+    check("RT15 same-origin target hit once", g["rt15_same_hits"], 1)
+    check("RT15 via carrier: 302 surfaces to the client, key stays local",
+          g["rt15_fwd"], [302, 0])
+
 if fails:
     print("GUARD FAIL")
     for f in fails:
         print("  ", f)
     sys.exit(1)
 print("GUARD PASS: real-model mirrors-only chains, hopper tiers (256K/1M/loose),")
-print("prune, roster, mirror-ctx, 413, ctx_source, RT13 body cap — all as contracted")
+print("prune, roster, mirror-ctx, 413, ctx_source, RT13 body cap, RT14 hashed")
+print("hit names, RT15 origin-scoped redirects, RT16 TE refusal, RT17 timeout,")
+print("RT18 locked snapshots, RT19 redacted-mid annotations — all as contracted")

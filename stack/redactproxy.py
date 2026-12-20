@@ -39,7 +39,10 @@ routing stays a human decision at model-selection time.
 
 Audit: one JSONL line per ATTEMPT — ts, route+path, attempt index, rule hit
 counts, request sha256 (of the scrubbed body actually sent), response status.
-Never the content itself.
+Never the content itself. (R5: exact-rule hit NAMES are hashed — the ledger
+never carries the identity value it redacted. Upstream redirects are
+followed only within the lane's own origin; a cross-origin 3xx surfaces to
+the client and the credentials stay on this side.)
 
 Env:
   REDACT_UPSTREAM            default upstream (no /prefix path)
@@ -51,6 +54,9 @@ Env:
   REDACT_DISCOVER_TTL        default 604800 (7 days)
   REDACT_UNHEALTHY_RETRY     default 15 (seconds before a dead lane is retried)
   REDACT_CHAIN_DEADLINE      default 360 (max seconds for one client request)
+  REDACT_CLIENT_TIMEOUT      default 75 (client-socket seconds: an idle
+                             keep-alive connection or a stalled body
+                             cannot park a handler thread forever)
   REDACT_DEFAULT_CTX         default 32768 (FLOOR served for models with no
                              reported context anywhere — deliberately small so
                              an unknown can never overstate; real windows come
@@ -269,19 +275,24 @@ def apply_catalog(models, keys, dr, df, ctx, si, sp):
     guard stopped holding)."""
     global CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER, \
         CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS
-    CATALOG_MODELS = models
-    ROUTE_KEYS = keys
-    DISCOVER_ROUTES, DISCOVER_FILTER = dr, df
-    CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS = ctx, si, sp
-    for _h in HOPPERS:
-        CATALOG_MODELS[_h] = ("hop", _h)   # synthetic: route marker "hop"
-    # re-merge the live discovery ledger: load_catalog() returns only the
-    # curated table, and prune_route() relies on CATALOG_MODELS containing
-    # every discovered id (the dedup guard against double-counted misses)
-    for mid, entry in DISCOVERED.items():
-        route = entry.get("route") if isinstance(entry, dict) else entry
-        if route in ROUTES:
-            CATALOG_MODELS.setdefault(mid, (route, mid))
+    # RT18: the rebind + re-merge is one locked transaction - snapshot
+    # readers (_catalog_snapshot) must never observe the new table
+    # mid-build (a hopper request in that window would forward to the
+    # default upstream with the hopper id untouched).
+    with _DISCOVER_LOCK:
+        CATALOG_MODELS = models
+        ROUTE_KEYS = keys
+        DISCOVER_ROUTES, DISCOVER_FILTER = dr, df
+        CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS = ctx, si, sp
+        for _h in HOPPERS:
+            CATALOG_MODELS[_h] = ("hop", _h)   # synthetic: route marker "hop"
+        # re-merge the live discovery ledger: load_catalog() returns only the
+        # curated table, and prune_route() relies on CATALOG_MODELS containing
+        # every discovered id (the dedup guard against double-counted misses)
+        for mid, entry in DISCOVERED.items():
+            route = entry.get("route") if isinstance(entry, dict) else entry
+            if route in ROUTES:
+                CATALOG_MODELS.setdefault(mid, (route, mid))
     return len(CATALOG_MODELS)
 
 
@@ -295,6 +306,23 @@ def apply_catalog(models, keys, dr, df, ctx, si, sp):
 _ENTITY_MAPS = {}
 _ENTITY_LOCK = threading.Lock()
 _ENTITY_CAP = 512
+# Shared locks (defined early: apply_catalog's module-level first call at
+# import time runs before the audit/persistence section below).
+_AUDIT_LOCK = threading.Lock()
+_DISCOVER_LOCK = threading.Lock()
+
+
+def _catalog_snapshot():
+    """RT18 (R5 2026-12-20): CATALOG_MODELS mutates in place (discovery
+    inserts new ids, SIGHUP apply_catalog rebinds and re-merges). A bare
+    .items() iteration on a request thread races the insert and dies with
+    'dictionary changed size during iteration' - the client sees a bare
+    connection reset. Mutators and snapshot readers share _DISCOVER_LOCK.
+    Snapshot, release, then act on the copy: never hold this lock while
+    calling anything that takes it itself (save_discovered,
+    save_prune_state) - it is not reentrant."""
+    with _DISCOVER_LOCK:
+        return list(CATALOG_MODELS.items())
 
 
 def _numbered_sub(name, ph):
@@ -758,7 +786,7 @@ def prune_route(route, raw_ids, row_count):
     # catalog pins on this route: count misses; at the limit suppress.
     # An aliased pin (upstream_model differs from the display id) is SERVED
     # when its UPSTREAM id is listed — the display id exists only here.
-    for mid, (rt, um) in list(CATALOG_MODELS.items()):
+    for mid, (rt, um) in _catalog_snapshot():
         if rt != route:
             continue
         st = models.setdefault(mid, {"missing": 0})
@@ -900,7 +928,7 @@ def _probe_model_chat(mid):
     if key:
         req.add_header("Authorization", "Bearer " + key)
     try:
-        with urllib.request.urlopen(req, timeout=25) as r:
+        with _OPENER.open(req, timeout=25) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
@@ -981,7 +1009,7 @@ def reach_loop():
 
 def _reach_cycle():
     now = time.time()
-    cands = [mid for mid, (route, _um) in list(CATALOG_MODELS.items())
+    cands = [mid for mid, (route, _um) in _catalog_snapshot()
              if route != "hop" and mid not in PRUNED_ACTIVE
              and route in ROUTES]
     cands.sort(key=lambda m: (0 if REACH_STATE.get(m, {}).get("dead_streak", 0) > 0 else 1,
@@ -1102,7 +1130,7 @@ def _probe_route(name):
         # 15s: the 8s default timed out lanes that serve chat fine behind
         # VPN egress / slow free-tier frontends (groq measured: chat 200,
         # 8s GET probe timeout -> falsely DOWN)
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with _OPENER.open(req, timeout=15) as r:
             return r.status == 200
     except Exception:
         return False
@@ -1113,7 +1141,7 @@ def _lane_reach_ok(lane):
     answered 200 recently, the lane is UP regardless of the GET probe -
     several lanes 403/401 a bare models GET while serving chat fine."""
     now = time.time()
-    for mid, (route, _um) in CATALOG_MODELS.items():
+    for mid, (route, _um) in _catalog_snapshot():
         if route != lane:
             continue
         v = REACH_STATE.get(mid)
@@ -1169,7 +1197,7 @@ def discovery_loop():
                     req.add_header("Authorization", "Bearer " + key)
                 # groq-class WAFs 403 the default python-urllib UA — always send one
                 req.add_header("User-Agent", "redactproxy-discovery/1.0")
-                with urllib.request.urlopen(req, timeout=15) as r:
+                with _OPENER.open(req, timeout=15) as r:
                     data = json.loads(r.read()).get("data", [])
                 want = DISCOVER_FILTER.get(route)
                 if isinstance(want, dict):
@@ -1197,8 +1225,10 @@ def discovery_loop():
                     entry = DISCOVERED.get(mid)
                     if entry is None:
                         DISCOVERED[mid] = {"route": route, "ts": now, **norm}
-                        if mid not in CATALOG_MODELS:
-                            CATALOG_MODELS[mid] = (route, mid)
+                        # RT18: the insert races request-thread snapshots
+                        with _DISCOVER_LOCK:
+                            if mid not in CATALOG_MODELS:
+                                CATALOG_MODELS[mid] = (route, mid)
                     elif isinstance(entry, dict) and entry.get("route") == route:
                         entry["ts"] = now  # sighting refreshes the 7d TTL
                         for k, v in norm.items():
@@ -1240,7 +1270,7 @@ def union_models_response():
     DEFAULT_CTX is served in the field but never shown in the label, since it
     is a fallback, not a reported number."""
     rows = []
-    for mid, (route, um) in list(CATALOG_MODELS.items()):  # snapshot (Q2)
+    for mid, (route, um) in _catalog_snapshot():
         if mid in PRUNED_ACTIVE:
             continue  # auto-pruned: its lane no longer lists it
         entry = DISCOVERED.get(mid)
@@ -1270,25 +1300,28 @@ def union_models_response():
     rows.sort(key=lambda r: (r[0], r[1], r[2].lower(), r[3].lower()))
     data = []
     for supp, dead, mid, route, ctx, entry, reported, src in rows:
-        mid = redact_text(mid, {})   # upstream ids are untrusted: an identity string in an id must not reach the client
-        label = f"{mid} [{route}]"
-        if reported:
-            label += f" {_fmt_ctx(reported)}"
+        # RT19 (R5 2026-12-20): reach annotations read the ORIGINAL mid -
+        # the display id is redacted below and must not become the lookup
+        # key (a redacted id silently lost its availability annotation)
         rv = REACH_STATE.get(mid)
         if rv and time.time() - rv.get("ts", 0) < REACH_TTL:
             row_availability = ("ok" if rv.get("ok") is True else
                                 "dead" if rv.get("ok") is False else "unknown")
+            last_checked, avail_age = int(rv["ts"]), int(time.time() - rv["ts"])
         else:
-            row_availability = None
+            row_availability = last_checked = avail_age = None
+        mid = redact_text(mid, {})   # upstream ids are untrusted: an identity string in an id must not reach the client
+        label = f"{mid} [{route}]"
+        if reported:
+            label += f" {_fmt_ctx(reported)}"
         ii, ag = entry.get("aa_ii"), entry.get("agentic")
         if ii is not None:
             label += f" II-{ii}"
         if ag is not None:
             label += f" AG-{ag}"
         row = {"id": label, "object": "model", "owned_by": route, "availability": row_availability,
-               "last_checked": int(REACH_STATE[mid]["ts"]) if row_availability else None,
-               "availability_age_s": (int(time.time() - REACH_STATE[mid]["ts"])
-                                      if row_availability else None),
+               "last_checked": last_checked,
+               "availability_age_s": avail_age,
                "context_length": ctx, "ctx_source": src}
         if entry.get("max_out"):
             row["max_completion_tokens"] = entry["max_out"]
@@ -1392,7 +1425,7 @@ def build_failover_chain(obj, hits):
     if route == "hop":
         floor = HOPPER_FLOORS.get(mid)   # None = loose: the request must fit
         need = max(floor or 0, _request_tokens(obj))
-        fleet = sorted(CATALOG_MODELS.items(), key=_fleet_sort_key)
+        fleet = sorted(_catalog_snapshot(), key=_fleet_sort_key)
         for m2, (r2, u2) in fleet:
             if r2 == "hop" or m2 in PRUNED_ACTIVE or is_supplementary(m2):
                 continue
@@ -1408,7 +1441,7 @@ def build_failover_chain(obj, hits):
     chain.append((mid, route, um))
 
     prim_ctx = _served_ctx(mid, um)
-    fleet = sorted(CATALOG_MODELS.items(), key=_fleet_sort_key)
+    fleet = sorted(_catalog_snapshot(), key=_fleet_sort_key)
     for m2, (r2, u2) in fleet:
         if m2 == mid or r2 == route or m2 in PRUNED_ACTIVE:
             continue
@@ -1456,7 +1489,15 @@ def redact_text(text, hits):
         n = len(rx.findall(text))
         if n:
             text = rx.sub(ph, text)
-            hits["exact:" + original] = hits.get("exact:" + original, 0) + n
+            # RT14 (R5 2026-12-20): the exact-rule name IS the identity
+            # token - writing it verbatim put the very value being
+            # redacted into the audit ledger, breaking the "never the
+            # content itself" contract. Hit names carry a hash of the
+            # value: which-rule-fired stays distinguishable, the value
+            # never leaves the redaction layer.
+            name = "exact:" + hashlib.sha256(
+                original.encode("utf-8")).hexdigest()[:12]
+            hits[name] = hits.get(name, 0) + n
     for rx, sub, name in SHAPES:
         text, n = rx.subn(sub, text)
         if n:
@@ -1488,10 +1529,6 @@ def redact_json(obj, hits, key=None):
     return obj
 
 
-_AUDIT_LOCK = threading.Lock()
-_DISCOVER_LOCK = threading.Lock()
-
-
 def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model=""):
     """One JSONL line per ATTEMPT: ts, route+path, attempt index, rule hit
     counts, sha256 of the scrubbed body actually sent, response status,
@@ -1509,6 +1546,37 @@ def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model=""):
                 f.write(json.dumps(rec) + "\n")
     except OSError:
         pass  # audit is best-effort; never break the request
+
+
+# RT15 (R5 2026-12-20): urllib follows redirects and RE-SENDS the
+# Authorization header to the redirect target — a lane-controlled 30x
+# handed the lane key to whatever host the Location pointed at
+# (wire-proven: a collector on another origin received "Bearer ..." for
+# a key the carrier had attached). Credentials never leave the machine
+# through this proxy, so a redirect is followed only within the lane's
+# own origin (same host+port, same scheme or an http->https upgrade);
+# anything else surfaces to the client as the terminal 3xx.
+class _LaneOriginRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            old = urllib.request.urlsplit(req.full_url)
+            new = urllib.request.urlsplit(newurl)
+        except ValueError:
+            raise urllib.error.HTTPError(newurl, code, msg, headers, fp)
+        oport = old.port or (443 if old.scheme == "https" else 80)
+        nport = new.port or (443 if new.scheme == "https" else 80)
+        upgrade = (old.scheme, new.scheme) == ("http", "https")
+        if not ((old.hostname or "") == (new.hostname or "")
+                and oport == nport
+                and (old.scheme == new.scheme or upgrade)):
+            raise urllib.error.HTTPError(
+                newurl, code,
+                "redactproxy: cross-origin redirect refused (" + msg + ")",
+                headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_LaneOriginRedirect())
 
 
 def _outbound_headers(client_headers, route, mid):
@@ -1577,11 +1645,33 @@ def _safe_mid(mid):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # RT17 (R5 2026-12-20): with no socket timeout a connect-that-sends-
+    # nothing or a declared Content-Length that never arrives parked a
+    # handler thread forever - unbounded parked threads are a local DoS.
+    # The timeout binds reads on the CLIENT socket only; the upstream
+    # call blocks in urlopen, not on this socket, so a long completion
+    # is unaffected.
+    timeout = int(os.environ.get("REDACT_CLIENT_TIMEOUT", "75"))
 
     def log_message(self, fmt, *args):  # silence default stderr logging
         pass
 
     def _forward(self, method):
+        if self.headers.get("Transfer-Encoding"):
+            # RT16 (R5 2026-12-20): the carrier consumes Content-Length
+            # bodies only. A chunked body was silently dropped (the
+            # upstream saw Content-Length: 0) and the unread framing
+            # bytes desynced the keep-alive socket into a 400 on the
+            # next parse. RFC 9110: refuse with 400 and close.
+            self.close_connection = True
+            print("redactproxy: request refused (Transfer-Encoding "
+                  "unsupported) - named 400", flush=True)
+            msg = json.dumps({"error": {"message":
+                "redactproxy: Transfer-Encoding requests are not "
+                "supported; send Content-Length",
+                "type": "redactproxy_unsupported_framing"}}).encode()
+            self._relay(400, msg, {"Content-Type": "application/json"})
+            return
         raw_cl = self.headers.get("Content-Length")
         try:
             length = int(raw_cl or 0)
@@ -1711,7 +1801,7 @@ class Handler(BaseHTTPRequestHandler):
             for k, v in _outbound_headers(self.headers.items(), route, mid):
                 req.add_header(k, v)
             try:
-                with urllib.request.urlopen(req, timeout=300) as resp:
+                with _OPENER.open(req, timeout=300) as resp:
                     payload = resp.read(MAX_RESPONSE_BYTES + 1)
                     if len(payload) > MAX_RESPONSE_BYTES:
                         print("redactproxy: lane response exceeded "
@@ -1816,6 +1906,14 @@ class CarrierServer(ThreadingHTTPServer):
 def main():
     host, _, port = LISTEN.rpartition(":")
     make_canaries()
+    # RT14: ledger lines written before the hashed hit names may carry
+    # identity values - the file is local history, not world-readable
+    # material.
+    try:
+        if AUDIT_PATH.exists():
+            os.chmod(AUDIT_PATH, 0o600)
+    except OSError:
+        pass
     load_discovered()
     load_prune_state()
     threading.Thread(target=health_loop, daemon=True).start()
