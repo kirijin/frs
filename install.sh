@@ -18,7 +18,7 @@ command -v bash >/dev/null 2>&1 || {
   exit 1
 }
 REPO="${FRS_REPO:-kirijin/frs}"
-REF="${FRS_REF:-v1.3.15}"
+REF="${FRS_REF:-v1.3.16}"
 tmpd="$(mktemp -d)"
 trap 'rm -rf "$tmpd"' EXIT HUP INT TERM
 # a ref may be a branch (refs/heads/) or a tag (refs/tags/, e.g. FRS_REF=v1.0)
