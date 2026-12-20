@@ -6,17 +6,16 @@
 
 [Русский](README_RU.md) | [中文](README_ZH.md)
 
-Free AI models are scattered across a dozen providers, each with its
-own account, key and endpoint — and every request leaks who you are.
+Free AI models sit scattered across a dozen providers. Each has its
+own account, key, and endpoint. Every request leaks who you are.
 frs is one small service on your own computer that speaks the OpenAI
-protocol: point any tool at it and you get a fleet of free models,
-discovered automatically, labeled with their provenance, with
-*failover* that
-**never** shrinks your session's context window. The proxy scrubs
+protocol. Point any tool at it, and you get a fleet of free models —
+discovered automatically, labeled with their provenance. The
+*failover* **never** shrinks your session's context window. The proxy scrubs
 usernames, home paths, hostnames and git identity into stable
-placeholders — upstream caching keeps working.
+placeholders. Upstream caching keeps working.
 
-Native on Linux, Windows and macOS; WSL2 runs the Linux path verbatim.
+Native on Linux, Windows and macOS. WSL2 runs the Linux path verbatim.
 
 ## Install
 
@@ -24,10 +23,10 @@ Linux and macOS:
 
     curl -fsSL frs.cache-node.online | sh
 
-One link, two systems — Linux gets the systemd stack, macOS gets
+One link, two systems: Linux gets the systemd stack, macOS gets
 launchd (**no admin rights** either way). Installs pin to the latest
-audited tag, not `main`: a compromised `main` push installs nothing.
-`FRS_REF=main` tracks the development branch.
+audited tag, not `main`. A compromised push to `main` installs
+nothing. `FRS_REF=main` tracks the development branch.
 
 Windows (PowerShell):
 
@@ -45,11 +44,11 @@ Windows (PowerShell):
 > The `gemini-web` lane is identity-bearing: Google sees every prompt you
 > route through it. Send only what you'd paste into Gemini's web UI.
 
-The link sniffs the client: curl gets the bash bootstrap, PowerShell
+The link sniffs the client. curl gets the bash bootstrap. PowerShell
 gets the Windows installer.
 
 > [!TIP]
-> Re-running the one-liner is the update path: regression gates run
+> Re-running the one-liner is the update path. Regression gates run
 > first, and the previous version is kept for rollback.
 
 Useful flags on the Linux/macOS installer: `--components
@@ -69,7 +68,7 @@ more. Model ids carry their provenance: `glm-5.3-flash [freeinf] 1M
 AG-75` — the lane, the context (measured, captured, pinned, or
 floored), an optional tool-calling score. Large tool outputs in your
 history collapse to a stub (the newest stays full) — an RTK-style
-reduction built for this stack; a measured session went from
+reduction built for this stack. A measured session went from
 **115 KB to 6.7 KB**. Restarting the stack never truncates an answer
 still being written. When availability matters more than model
 identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
@@ -78,16 +77,16 @@ identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
 Every `/v1/models` row also carries a chat-level **availability**
 verdict — `ok`, `dead`, or `unknown` — plus `last_checked`. A prober
 asks each model's own lane for a 1-token completion on a rotating
-cadence (one model per lane per cycle, so free-tier rate limits stay
-intact): `200` = ok, an explicit `404/410` = dead, anything transient
+cadence. The cycle is one model per lane, so free-tier rate limits
+stay intact. `200` = ok. An explicit `404/410` = dead. Anything transient
 (`429`/`5xx`/network) = unknown — a rate limit is never a verdict on a
 model. Two consecutive dead verdicts remove the position from the
-roster and the failover pool; a later live answer restores it. Dead
+roster and the failover pool. A later live answer restores it. Dead
 positions never vanish silently — the removal is logged, and the
 `availability` field is what your picker sees before you pick.
 
 <details>
-<summary><strong>Supported clients</strong> — the installer registers itself into every one it detects; <code>frs agents scan</code> shows the live matrix</summary>
+<summary><strong>Supported clients</strong> — the installer registers itself into every one it detects. <code>frs agents scan</code> shows the live matrix</summary>
 
 Auto-registered (config written, backed up, verified):
 
@@ -103,22 +102,22 @@ Auto-registered (config written, backed up, verified):
 | Anything reading `OPENAI_BASE_URL` | env exports only |
 
 Guided (UI- or state-managed — you enter two fields, we print exactly which):
-Zed (JSONC — we never round-trip commented configs), Cline, Roo Code,
-Cursor, Windsurf, OpenHands, LM Studio, Cherry Studio, Msty,
-AnythingLLM, Kilo Code.
+Zed (JSONC — we never round-trip commented configs). Also guided: Cline,
+Roo Code, Cursor, Windsurf, OpenHands, LM Studio, Cherry Studio,
+Msty, AnythingLLM, Kilo Code.
 
 Not compatible (wire format, not config): Codex CLI (Responses API
 only), Claude Code (Anthropic wire), Gemini CLI (Google wire).
 
 </details>
 
-The registration is marked, idempotent, and verified — and `frs
+The registration is marked, idempotent, and verified. `frs
 uninstall` removes every block it wrote.
 
 ## Companion widget
 
 [quwi](https://github.com/[NAME]/quwi) — a quota widget for KDE
-Plasma, Quickshell, Waybar, GNOME Shell and Noctalia — shows the
+Plasma, Quickshell, Waybar, GNOME Shell and Noctalia. It shows the
 remaining quotas for the providers frs routes to, right on your desktop
 panel.
 
@@ -143,11 +142,10 @@ drifts (a marker file when headless).
 
 > [!WARNING]
 > `curl | sh` runs code from this repo with your user's rights. The
-> fetch is TLS to github.com, installs pin to a **signed tag** whose
-> signature is verified with gpg (the signing key's fingerprint is
-> recorded on first install — later fetches refuse a different key),
-> and the gates run before anything activates — but that is the trust
-> model, stated plainly.
+> fetch uses TLS to github.com. Installs pin to a **signed tag**. gpg
+> verifies the signature. The signing key's fingerprint is recorded on
+> first install — later fetches refuse a different key. The gates run
+> before anything activates. That is the trust model, stated plainly.
 
 > [!NOTE]
 > The `opencode` bridge runs natively on Linux only — its TLS gate
@@ -155,7 +153,7 @@ drifts (a marker file when headless).
 > stays absent. On VPN/tunnel hosts, opencode.ai must bypass the
 > tunnel or the lane dies.
 
-- Egress decides lane verdicts: a `403/401` on a fresh box is egress
+- Egress decides lane verdicts. A `403/401` on a fresh box is egress
   until proven otherwise. Free lanes change without notice — `frs
   health` is the contract.
 
@@ -190,7 +188,7 @@ ecosystem, with the borrowings named:
 
 - **Microsoft Presidio** — the numbered pseudonyms (`[IP-1]`, `[UUID-2]`:
   stable per-value identifiers so distinct entities stay distinguishable)
-  follow Presidio's pseudonymization design, and the
+  follow Presidio's pseudonymization design. The
   anonymize-then-restore operator pairing is what the client-side map
   endpoint is modeled on. The by-construction-over-detection stance is
   Presidio's too.
@@ -198,7 +196,7 @@ ecosystem, with the borrowings named:
   ([mazen160/secrets-patterns-db](https://github.com/mazen160/secrets-patterns-db))
   — the credential-shape catalog behind `stack/templates/key_shapes.json`:
   1600+ ReDoS-tested, confidence-tagged regexes, imported through a
-  curated prefix-gated filter. CC BY-SA 4.0; the Trufflehog-derived
+  curated prefix-gated filter. CC BY-SA 4.0. The Trufflehog-derived
   subset is AGPL, matching frs's AGPL-3.
 - **LiteLLM guardrails** — the per-class redaction scope model (entity
   classes toggled per profile, pre-call/post-call modes) that the
