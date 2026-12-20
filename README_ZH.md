@@ -138,7 +138,10 @@ Windows：同一表面位于堆栈文件夹中的 `frsman.py` 位置
 > `curl | sh` 会以你的用户权限运行本仓库中的代码。获取走的是到
 > github.com 的 TLS 连接，安装固定到**已签名标签**并用 gpg 校验签名
 > （首次安装时记录签名密钥指纹——后续获取会拒绝其他密钥），门控在
-> 任何内容激活前运行——但这就是信任模型，直白地写在这里。
+> 任何内容激活前运行——但这就是信任模型，直白地写在这里。例外声明：
+> Windows 安装器（`frs-win.ps1`）不校验标签签名——原生 Windows 没有
+> gpg（TLS + gsb 的 SHA256）。Windows 上的 `frsman update` 同样是
+> 命名跳过。Linux 和 macOS 在安装和更新时都校验签名。
 
 > [!NOTE]
 > `opencode` 桥接器仅在 Linux 上原生运行——其 TLS 门控会拒绝

@@ -146,6 +146,11 @@ drifts (a marker file when headless).
 > verifies the signature. The signing key's fingerprint is recorded on
 > first install — later fetches refuse a different key. The gates run
 > before anything activates. That is the trust model, stated plainly.
+> Stated exception: the **Windows** installer (`frs-win.ps1`) has no
+> gpg on a stock Windows box — it fetches the pinned tag over TLS and
+> verifies the gsb download's SHA256, but does not verify the tag
+> signature. `frsman update` on Windows behaves the same (named skip).
+> Linux and macOS fetches verify signatures on install AND update.
 
 > [!NOTE]
 > The `opencode` bridge runs natively on Linux only — its TLS gate

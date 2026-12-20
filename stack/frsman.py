@@ -52,8 +52,14 @@ def state_read():
 
 def state_write(s):
     os.makedirs(CONF, exist_ok=True)
-    with open(STATE, "w", encoding="utf-8") as f:
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(s, f, indent=1)
+    os.replace(tmp, STATE)          # a crash mid-write must not truncate state
+    try:
+        os.chmod(STATE, 0o600)
+    except OSError:
+        pass
 
 
 def state_get(key, default=""):
@@ -448,11 +454,22 @@ def fetch_stage(ref):
     tf = tarball
     with open(tf, "wb") as f:
         f.write(body)
+    import shutil as _sh
     with tarfile.open(tf, "r:gz") as t:
+        # validate members BEFORE extraction: filter="data" (3.12+) already
+        # rejects traversal, but the <3.12 fallback below extracts bare, so
+        # the guard must not depend on the python version
+        for mi in t.getmembers():
+            if (mi.name.startswith("/") or ".." in mi.name.split("/")
+                    or mi.islnk() or mi.issym() or mi.isdev()):
+                print("stack tarball has an unsafe member (%r) - refusing"
+                      % mi.name[:60])
+                _sh.rmtree(stage, ignore_errors=True)
+                return None
         try:
             t.extractall(stage, filter="data")
         except TypeError:   # python < 3.12 without the filter param
-            t.extractall(stage)
+            t.extractall(stage)   # members pre-validated above
     # the tree has one top-level dir - flatten
     entries = [e for e in os.listdir(stage) if os.path.isdir(os.path.join(stage, e))]
     if len(entries) == 1 and not os.path.isfile(os.path.join(stage, "frs")):
@@ -461,6 +478,89 @@ def fetch_stage(ref):
             os.rename(os.path.join(inner, e), os.path.join(stage, e))
         os.rmdir(inner)
     return stage
+
+
+def verify_tag_sig(repo, tag, stage):
+    """Tag-pin trust for the mac/win update path (the TOFU contract).
+
+    Mirrors install.sh verify_tag_sig exactly: a stored fingerprint plus an
+    unresolvable key is a REFUSAL (an attacker who can swap the tag can also
+    withhold its key - a named skip there is the bypass lane); a signature
+    mismatch is a REFUSAL; no stored fingerprint (first enrolment, Windows
+    first install) and an unreachable tag API are named skips; dev-tracking
+    refs (main) never reach this function.
+    """
+    fpr_file = os.path.join(CONF, "trusted-signing-fingerprint")
+    if not os.path.isfile(fpr_file):
+        print("tag signature: no trusted fingerprint recorded - not verified "
+              "(tag pin + TLS active)")
+        return True
+    fpr = open(fpr_file, encoding="utf-8").read().strip()
+    env = dict(os.environ, GNUPGHOME=os.path.join(CONF, "gnupg"))
+
+    def gpg(args):
+        try:
+            return subprocess.run(["gpg", "--no-permission-warning"] + args,
+                                  capture_output=True, env=env, timeout=60)
+        except FileNotFoundError:
+            return None
+
+    def api(url):
+        st, body = http(url, timeout=30, headers={"Accept": "application/vnd.github+json"})
+        if st != 200:
+            print("tag signature: GitHub tag API %s - not verified (resets "
+                  "within the hour; tag pin + TLS active)" %
+                  ("rate limit exhausted" if st == 403 else "unreachable (HTTP %s)" % st))
+            return None
+        try:
+            return json.loads(body)
+        except Exception:
+            print("tag signature: unparseable tag API response - not verified")
+            return None
+
+    refj = api("https://api.github.com/repos/%s/git/ref/tags/%s" % (repo, tag))
+    if refj is None:
+        return True
+    obj_sha = (refj.get("object") or {}).get("sha", "")
+    if not obj_sha:
+        print("tag signature: could not resolve the tag object - not verified")
+        return True
+    tagj = api("https://api.github.com/repos/%s/git/tags/%s" % (repo, obj_sha))
+    if tagj is None:
+        return True
+    v = tagj.get("verification") or {}
+    import tempfile as _tf
+    sigf = _tf.mkstemp(prefix="frs-sig-")[1]
+    payf = _tf.mkstemp(prefix="frs-pay-")[1]
+    open(sigf, "w").write(v.get("signature") or "")
+    open(payf, "w").write(v.get("payload") or "")
+    try:
+        if gpg(["--list-keys", fpr]) is None or gpg(["--list-keys", fpr]).returncode != 0:
+            # key resolvability: the keyserver first, then keys.asc from the
+            # fetched tree (same channel - the honest last resort)
+            gpg(["--keyserver", "keyserver.ubuntu.com", "--recv-keys", fpr])
+            if gpg(["--list-keys", fpr]) is None or gpg(["--list-keys", fpr]).returncode != 0:
+                keys_asc = os.path.join(stage, "keys.asc")
+                if os.path.isfile(keys_asc):
+                    gpg(["--import", keys_asc])
+                if gpg(["--list-keys", fpr]) is None or gpg(["--list-keys", fpr]).returncode != 0:
+                    print("TAG SIGNATURE KEY %s IS UNAVAILABLE (keyserver + "
+                          "keys.asc) - refusing the update. If key rotation is "
+                          "intentional, remove %s." % (fpr, fpr_file))
+                    return False
+        vr = gpg(["--verify", sigf, payf])
+        if vr is None or vr.returncode != 0:
+            print("TAG SIGNATURE MISMATCH for %s - refusing the update "
+                  "(rotation: remove %s)" % (tag, fpr_file))
+            return False
+        print("tag signature verified (key %s)" % fpr[:16])
+        return True
+    finally:
+        for f in (sigf, payf):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
 
 
 def cmd_update(args):
@@ -481,6 +581,10 @@ def cmd_update(args):
             print("update target: origin release %s" % ref)
     stage = fetch_stage(ref)
     if not stage:
+        return 1
+    if ref.startswith("v") and not verify_tag_sig(state_get("repo"), ref, stage):
+        import shutil as _shx
+        _shx.rmtree(stage, ignore_errors=True)
         return 1
     # flat-stage exactly like the installer does (the repo tree nests under
     # stack/; the runtime is flat) - the gates and the swap need that layout
@@ -542,7 +646,10 @@ def cmd_update(args):
         print(task_cycle("frs-carrier"))
     else:
         print("files swapped - restart the carrier to activate (systemctl --user restart redact-proxy)")
-    state_set('["resolved_commit"]', '"%s"' % state_get("fetched_commit", ""))
+    stamp = state_get("fetched_commit", "")
+    if len(stamp) != 40 or not all(c in "0123456789abcdef" for c in stamp.lower()):
+        stamp = ref      # ref-pinned fetch: the ref IS the honest stamp (non-40-hex)
+    state_set('["resolved_commit"]', '"%s"' % stamp)
     state_set('["ref"]', '"%s"' % ref)
     print("The AI proxy was updated - all gates passed. In-flight requests are NOT drained on Windows: a swap interrupts them (schedule at logon or when idle).")
     return 0

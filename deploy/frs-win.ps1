@@ -3,6 +3,11 @@
 # bridge is native-Windows-REFUSED (TLS gate unproven; use the -OpenCodeWSL
 # path in a later phase). PowerShell 5.1+, no admin required.
 #
+# TRUST RESIDUAL (stated): stock Windows has no gpg, so this installer
+# does NOT verify the tag signature - the pinned tag travels over TLS
+# and the gsb download is SHA256-verified. Linux/macOS verify signatures
+# on install and update; frsman update on Windows named-skips too.
+#
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File frs-win.ps1
 #   env: FRS_REF = branch or tag (default main); FRS_REPO = owner/repo
@@ -110,7 +115,7 @@ foreach ($f in @('redactproxy.py','frsman.py','frs-notify.ps1','test_ordering.py
   $src = Join-Path $stage "stack\$f"
   if (Test-Path $src) { Copy-Item $src (Join-Path $Root $f) -Force }
 }
-foreach ($f in @('catalog.json','routes.json','rules.json')) {
+foreach ($f in @('catalog.json','routes.json','rules.json','key_shapes.json')) {
   $src = Join-Path $stage "stack\templates\$f"
   $dst = Join-Path $Root $f
   if ((Test-Path $src) -and (-not (Test-Path $dst))) { Copy-Item $src $dst }   # virgin-only: never clobber live configs

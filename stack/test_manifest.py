@@ -116,6 +116,45 @@ tpl_dir = REDSRC / "templates" if (REDSRC / "templates").is_dir() else REDSRC
 for f in templates:
     check("M5 exists templates/%s" % f, (tpl_dir / f).is_file(), True)
 
+# M7: every platform installer's virgin-config staging list covers every
+# manifest template (2026-12-20: frs-mac.sh + frs-win.ps1 staged only the
+# original trio - fresh installs silently dropped key_shapes.json and ran
+# the scrub without the 107 imported shapes; frsman's update path
+# self-heals via the always-refresh rule, the fresh install does not).
+# Checkout layouts only - the deployed flat dir has no deploy/ tree.
+if (REPO.parent / "frs").is_file() and (REPO.parent / "deploy" / "frs-mac.sh").is_file() \
+        and (REPO.parent / "deploy" / "frs-win.ps1").is_file():
+    mac_txt = (REPO.parent / "deploy" / "frs-mac.sh").read_text()
+    win_txt = (REPO.parent / "deploy" / "frs-win.ps1").read_text()
+    frs_txt = (REPO.parent / "frs").read_text()
+    mac_line = next((l for l in mac_txt.splitlines()
+                     if "catalog.json" in l and l.lstrip().startswith("for f in")), "")
+    win_line = next((l for l in win_txt.splitlines()
+                     if "catalog.json" in l and "foreach" in l), "")
+    check("M7 frs-mac.sh config list found", mac_line != "", True)
+    check("M7 frs-win.ps1 config list found", win_line != "", True)
+    for f in templates:
+        check("M7 frs-mac.sh stages %s" % f, f in mac_line.replace(";", " ").split(), True)
+        check("M7 frs-win.ps1 stages %s" % f, ("'%s'" % f) in win_line, True)
+    # Linux frs stages the whole templates/ dir by glob - any manifest
+    # template present in the tree rides along
+    check("M7 frs stages templates via glob", 'templates/"*.json' in frs_txt, True)
+
+# M8: the mac/win update path honors the TOFU contract (2026-12-20:
+# frsman fetched refs/tags with zero signature verification - the third
+# fetch path outside install.sh's A1 closure; a swapped tag would have
+# installed silently). Mechanism pins, M3-style:
+src = (REDSRC / "frsman.py").read_text()
+check("M8 frsman verifies tag signatures", "verify_tag_sig(" in src, True)
+check("M8 update gates tag refs",
+      re.search(r'^\s*if ref\.startswith\("v"\) and not verify_tag_sig',
+                src, re.M) is not None, True)
+check("M8 refusal on signature mismatch", "TAG SIGNATURE MISMATCH" in src, True)
+check("M8 fail-closed on unresolvable stored key", "IS UNAVAILABLE" in src, True)
+check("M8 stamp: ref is the honest fallback", "stamp = ref" in src, True)
+check("M8 tar members validated pre-extract", "unsafe member" in src, True)
+check("M8 atomic state write", "os.replace(tmp, STATE)" in src, True)
+
 if fails:
     print("MANIFEST FAIL")
     for f in fails:

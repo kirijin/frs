@@ -130,7 +130,7 @@ mkdir -p "$ROOT"
 for f in redactproxy.py frsman.py test_ordering.py test_failover_guard.py test_compaction.py smoke.py agentic-probe.py; do
   [ -f "$STAGE/stack/$f" ] && cp -f "$STAGE/stack/$f" "$ROOT/$f"
 done
-for f in catalog.json routes.json rules.json; do
+for f in catalog.json routes.json rules.json key_shapes.json; do
   if [ -f "$STAGE/stack/templates/$f" ] && [ ! -f "$ROOT/$f" ]; then
     cp "$STAGE/stack/templates/$f" "$ROOT/$f"   # virgin-only: never clobber live configs
   elif [ ! -f "$ROOT/$f" ]; then
