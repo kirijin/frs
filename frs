@@ -867,7 +867,18 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.headers.get("x-frs-bridge") != "1":
             self.send_response(403); self.end_headers(); self.wfile.write(b"forbidden")
             return
-        body = self.rfile.read(int(self.headers.get("content-length", 0)))
+        try:
+            cl = int(self.headers.get("content-length", 0))
+        except ValueError:
+            cl = -1
+        # RT21 (R6 2026-12-20): the third unbounded read - the carrier
+        # bounded both of its sides (T3, RT13) and the receiver kept
+        # read(-1)/huge reads. Cookie JSON is a few KB; over the cap is
+        # a named refusal, never a multi-GB read.
+        if cl < 0 or cl > 4 << 20:
+            self.send_response(413); self.end_headers(); self.wfile.write(b"too large")
+            return
+        body = self.rfile.read(cl)
         open(out, "wb").write(body)
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
     def log_message(self, *a): pass

@@ -20,6 +20,10 @@ typed placeholder literals (the tautological-fixture trap).
       rewrites to ~ (round-trip)
   P   idempotency, JSON key preservation, entity cap, and a seeded fuzz
       sweep over the invariants
+  RT20 shape scanning is chunked-window bounded: hostile filler cannot
+      turn a shape regex quadratic on the carrier (email measured
+      80KB -> 3.4s pre-fix); straddling and overlap-window secrets
+      still die
 
 Runs the module from REDSRC (default the live carrier dir) against
 REDRULES (default REDSRC/rules.json). The pre-swap gate points REDSRC at
@@ -357,6 +361,33 @@ check("RT9 _safe_mid strips control characters",
       rp._safe_mid(hostile_mid), "evil-modelX-Injected: pwnedbody")
 check("RT9 discovery ingestion sanitizes ids",
       rp._safe_mid("ok-model\r\nEvil: 1"), "ok-modelEvil: 1")
+
+# ---- RT20 (red-team R6): shape scanning is bounded on hostile text -------
+# the email shape is quadratic on class-character filler (measured 80KB
+# -> 3.4s, O(n^2)); the chunked scan keeps every shape linear. The tight
+# 200KB bound is the mutant detector: plain subn needs ~22s here, the
+# windowed scan well under a second.
+import time as _time
+killer = "ab" * 100000
+t0 = _time.monotonic()
+rt("mail " + killer + " end")
+dt200 = _time.monotonic() - t0
+check("RT20 200KB hostile under 10s", dt200 < 10.0, True)
+big = "ab" * 300000                       # 600KB
+t0 = _time.monotonic()
+rt("mail " + big + " end")
+dt12 = _time.monotonic() - t0
+check("RT20 600KB hostile under 25s", dt12 < 25.0, True)
+d1 = rt("x" + big + "y"); d2 = rt("x" + big + "y")
+check("RT20 deterministic on chunked text", d1, d2)
+# the overlap contract: a secret straddling the commit line still dies,
+# and so does one sitting inside the next window's overlap
+s1 = "sk-" + alnum(24, 21)
+s2 = "sk-" + alnum(24, 23)
+straddle = "q" * (rp.SHAPE_CHUNK - 10) + s1 + "z" * 300
+inside = "q" * (rp.SHAPE_CHUNK + 100) + s2 + "z" * 300
+check("RT20 straddling secret dies", s1 in rt(straddle), False)
+check("RT20 overlap-window secret dies", s2 in rt(inside), False)
 
 print(json.dumps({"fails": fails, "fuzz": len(bad)}))
 '''

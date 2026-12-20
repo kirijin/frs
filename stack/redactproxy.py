@@ -552,6 +552,51 @@ DEFAULT_CTX = int(os.environ.get("REDACT_DEFAULT_CTX", "32768"))
 COMPACT_THRESHOLD = int(os.environ.get("REDACT_COMPACT_THRESHOLD", "16384"))
 COMPACT_HEAD = int(os.environ.get("REDACT_COMPACT_HEAD", "4096"))
 COMPACT_TAIL = int(os.environ.get("REDACT_COMPACT_TAIL", "2048"))
+# RT20 (R6 2026-12-20): a shape regex with unbounded quantifiers is
+# quadratic on hostile text - measured: the email shape takes 3.4s on
+# 80KB of class-character filler and grows with the square, so a
+# drive-by body could pin a carrier thread for minutes per request.
+# Texts beyond one chunk scan in bounded windows with a fixed overlap;
+# matches that start inside the window commit, the tail re-scans with
+# the next window. Deterministic: same text -> same windows -> same
+# output. Matches longer than chunk+overlap are not guaranteed - real
+# credential values are far shorter.
+SHAPE_CHUNK = int(os.environ.get("REDACT_SHAPE_CHUNK", "4096"))
+SHAPE_OVERLAP = 1024
+
+
+def _shape_subn(rx, rep, text):
+    """RT20: bounded-window shape scan. Same contract as rx.subn for
+    texts up to chunk+overlap (the common case, byte-identical);
+    beyond it the scan is linear in the text length instead of
+    quadratic in the worst case."""
+    L = len(text)
+    window = SHAPE_CHUNK + SHAPE_OVERLAP
+    if L <= window:
+        return rx.subn(rep, text)
+    out = []
+    n_total = 0
+    pos = 0
+    while pos < L:
+        seg = text[pos:pos + window]
+        cut = min(len(seg), SHAPE_CHUNK)
+        pieces = []
+        idx = 0
+        cnt = 0
+        broke = False
+        for m in rx.finditer(seg):
+            if m.start() >= cut:
+                broke = True     # starts at/after the commit line: the
+                break            # next window owns it
+            pieces.append(seg[idx:m.start()])
+            pieces.append(rep(m) if callable(rep) else m.expand(rep))
+            idx = m.end()
+            cnt += 1
+        pieces.append(seg[idx:cut if broke else len(seg)])
+        out.append("".join(pieces))
+        n_total += cnt
+        pos += max(idx, cut)
+    return "".join(out), n_total
 
 
 def is_supplementary(mid):
@@ -1499,7 +1544,7 @@ def redact_text(text, hits):
                 original.encode("utf-8")).hexdigest()[:12]
             hits[name] = hits.get(name, 0) + n
     for rx, sub, name in SHAPES:
-        text, n = rx.subn(sub, text)
+        text, n = _shape_subn(rx, sub, text)
         if n:
             hits["shape:" + name] = hits.get("shape:" + name, 0) + n
     if KEY_SHAPES:
