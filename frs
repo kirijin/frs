@@ -233,7 +233,7 @@ env_ensure_nl() { # RT30 (R9): appending onto a file whose last line lacks
 env_upsert() { # env_upsert KEY VALUE (value may be empty string)
   [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid key name: $1"
   case "$2" in
-    *[[:space:]\"\'*)
+    *[[:space:]\"\']*|*\\*)
       die "invalid value for $1 — whitespace and quotes cannot be written safely (is the key an API key?)" ;;
   esac
   [ "$DRY_RUN" = "1" ] && { say "  DRY  env $1=<hidden>"; return; }
