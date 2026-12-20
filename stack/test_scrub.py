@@ -323,6 +323,31 @@ ok, detail = rp.reload_config()
 check("R7 restore reload ok", ok, True)
 check("R8 key shapes back", len(rp.KEY_SHAPES) > 0, True)
 
+# ---- RT4a/RT4b (red-team R1): the credential/identity relay contract ------
+# a keyless route used to forward the client's Authorization verbatim to the
+# upstream - the paid-key-to-free-upstream leak; it is dropped now
+_hdrs = [("Authorization", "Bearer sk-CLIENT-SECRET"), ("Content-Type", "application/json")]
+_rt = rp._outbound_headers(_hdrs, route="/keyless-lane", mid="m")
+check("RT4a keyless route drops the client credential",
+      [v for k, v in _rt if k.lower() == "authorization"], [])
+_rt_old = rp.ROUTE_KEYS.get("keyed-lane")
+rp.ROUTE_KEYS["keyed-lane"] = "sk-lane-key"
+_rt2 = rp._outbound_headers(_hdrs, route="/keyed-lane", mid="m")
+check("RT4a keyed route carries the lane key",
+      [v for k, v in _rt2 if k.lower() == "authorization"], ["Bearer sk-lane-key"])
+_rt3 = rp._outbound_headers([("Content-Type", "application/json")],
+                            route="/keyed-lane", mid="m")
+check("RT4a auth-less client still reaches keyed routes (NIM-401 contract)",
+      [v for k, v in _rt3 if k.lower() == "authorization"], ["Bearer sk-lane-key"])
+check("RT4b relay filter drops the credential/cookie families",
+      [k.lower() for k, _ in rp._scrub_relay_headers(
+          {"Set-Cookie": "x=1", "WWW-Authenticate": "r", "Content-Type": "application/json"})],
+      ["content-type"])
+if _rt_old is None:
+    del rp.ROUTE_KEYS["keyed-lane"]
+else:
+    rp.ROUTE_KEYS["keyed-lane"] = _rt_old
+
 print(json.dumps({"fails": fails, "fuzz": len(bad)}))
 '''
 

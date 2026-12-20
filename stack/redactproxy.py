@@ -1524,14 +1524,34 @@ def _outbound_headers(client_headers, route, mid):
             # the lane key wins whenever configured - an auth-less local client
             # must still reach keyed upstreams (the NIM 401 lesson). ROUTE_KEYS
             # is keyed by lane name ('nim'), the route arrives as '/nim'.
+            # RED-TEAM R1 (RT4a): with NO lane key configured the client's own
+            # credential used to ride to the upstream verbatim - a paid key
+            # handed to a free public upstream. It is dropped instead: the
+            # client's credentials never leave the machine through this proxy.
             if mid and ROUTE_KEYS.get(route.lstrip("/"), ""):
-                v = "Bearer " + ROUTE_KEYS[route.lstrip("/")]
-            out.append((k, v))
+                out.append((k, "Bearer " + ROUTE_KEYS[route.lstrip("/")]))
             continue
         out.append((k, v))   # every other header passes through
     if mid and ROUTE_KEYS.get(route.lstrip("/"), ""):
         if not any(k.lower() == "authorization" for k, _ in out):
             out.append(("Authorization", "Bearer " + ROUTE_KEYS[route.lstrip("/")]))
+    return out
+
+
+# Upstream response headers are the upstream's identity surface, not the
+# client's contract - the credential/cookie families never relay (RED-TEAM
+# R1, RT4b: e.headers reached the client verbatim on both relay paths).
+RESP_DROP_HEADERS = {"set-cookie", "www-authenticate", "authorization",
+                     "proxy-authenticate", "proxy-authorization"}
+
+
+def _scrub_relay_headers(headers):
+    out = []
+    for k, v in dict(headers).items():
+        lk = k.lower()
+        if lk in RESP_DROP_HEADERS or lk in HOP_HEADERS or lk == "content-encoding":
+            continue
+        out.append((k, v))
     return out
 
 
@@ -1678,7 +1698,7 @@ class Handler(BaseHTTPRequestHandler):
                         # hop visibility: the client must be able to tell
                         # that the answering model is not the requested one
                         rhdrs["X-Redact-Failover"] = f"{primary_mid} -> {mid or route}"
-                    self._relay(status, payload, rhdrs)
+                    self._relay(status, payload, _scrub_relay_headers(rhdrs))
                     audit(route + hop_rest, hits, len(b2), status, b2, attempt, model=mid)
                     _passive_verdict(mid, status)   # S3: real traffic = free evidence
                     last_status, last_err = status, None
@@ -1698,7 +1718,7 @@ class Handler(BaseHTTPRequestHandler):
                         hit = scan_canaries(err_body)
                         if hit:
                             _record_canary_hit("response", route, hit, hits)
-                    self._relay(e.code, err_body, dict(e.headers))
+                    self._relay(e.code, err_body, _scrub_relay_headers(e.headers))
                     return
                 last_status, last_err = e.code, str(e)
                 continue  # fail over

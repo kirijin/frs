@@ -228,11 +228,12 @@ env_upsert() { # env_upsert KEY VALUE (value may be empty string)
   esac
   [ "$DRY_RUN" = "1" ] && { say "  DRY  env $1=<hidden>"; return; }
   touch "$ENVF"; chmod 600 "$ENVF"
-  if grep -q "^$1=" "$ENVF"; then
-    sed "s|^$1=.*|$1=$2|" "$ENVF" > "$ENVF.tmp" && mv "$ENVF.tmp" "$ENVF"
-  else
-    printf '\n%s=%s\n' "$1" "$2" >> "$ENVF"
-  fi
+  # RED-TEAM R1 (RT2): the old sed -i choked on | (abort under set -e) and
+  # silently corrupted values containing & (sed expands it to the match).
+  # Filter + append on the atomic tmp path: the value is inert text now.
+  { grep -v "^$1=" "$ENVF" 2>/dev/null || true; } > "$ENVF.tmp"
+  printf '%s=%s\n' "$1" "$2" >> "$ENVF.tmp"
+  mv "$ENVF.tmp" "$ENVF"
   chmod 600 "$ENVF" 2>/dev/null || true
 }
 
@@ -858,6 +859,14 @@ import http.server, sys, os, threading
 port, wait, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
+        # RED-TEAM R1 (RT1): any webpage can simple-POST to a loopback port
+        # (a drive-by CSRF feeds a hostile cookie JSON during the listen
+        # window). A browser cannot attach custom headers cross-origin
+        # without a CORS preflight this receiver never answers - requiring
+        # one header kills the drive-by. The extension sends it.
+        if self.headers.get("x-frs-bridge") != "1":
+            self.send_response(403); self.end_headers(); self.wfile.write(b"forbidden")
+            return
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
         open(out, "wb").write(body)
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
