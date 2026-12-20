@@ -348,6 +348,16 @@ if _rt_old is None:
 else:
     rp.ROUTE_KEYS["keyed-lane"] = _rt_old
 
+# ---- RT9 (red-team R3): model ids from upstream listings reach client-facing
+# response headers (X-Redact-Failover, the roster) - a hostile id carrying
+# CR/LF is a response-splitting payload; control chars are stripped at
+# ingestion and at the header sink
+hostile_mid = "evil-model\r\nX-Injected: pwned\r\n\r\nbody"
+check("RT9 _safe_mid strips control characters",
+      rp._safe_mid(hostile_mid), "evil-modelX-Injected: pwnedbody")
+check("RT9 discovery ingestion sanitizes ids",
+      rp._safe_mid("ok-model\r\nEvil: 1"), "ok-modelEvil: 1")
+
 print(json.dumps({"fails": fails, "fuzz": len(bad)}))
 '''
 

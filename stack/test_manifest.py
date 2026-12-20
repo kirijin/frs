@@ -155,6 +155,16 @@ check("M8 stamp: ref is the honest fallback", "stamp = ref" in src, True)
 check("M8 tar members validated pre-extract", "unsafe member" in src, True)
 check("M8 atomic state write", "os.replace(tmp, STATE)" in src, True)
 
+# M9: the client-facing failover header routes model ids through _safe_mid
+# (red-team R3, RT9: a hostile discovery id carrying CRLF is a response-
+# splitting payload; the sink must sanitize, not just the ingestion)
+r3_src = (REDSRC / "redactproxy.py").read_text()
+check("M9 failover sink sanitizes ids",
+      bool(re.search(r'X-Redact-Failover"\] = f"\{_safe_mid\(primary_mid\)\} -> '
+                     r'\{_safe_mid\(mid or route\)\}"', r3_src)), True)
+check("M9 discovery ingestion sanitizes ids",
+      "mid = _safe_mid(mid)" in r3_src, True)
+
 if fails:
     print("MANIFEST FAIL")
     for f in fails:

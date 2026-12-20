@@ -1078,6 +1078,7 @@ def load_discovered():
     for mid, entry in raw.items():
         route, ts = (entry, now) if isinstance(entry, str) else (entry.get("route"), entry.get("ts", now))
         if route in ROUTES and now - ts <= DISCOVER_TTL:
+            mid = _safe_mid(mid)
             DISCOVERED[mid] = entry if isinstance(entry, dict) else {"route": route, "ts": now}
             CATALOG_MODELS.setdefault(mid, (route, mid))
 
@@ -1186,6 +1187,7 @@ def discovery_loop():
                     if any(x in mid for x in exclude):
                         continue
                     seen = True
+                    mid = _safe_mid(mid)
                     norm = _norm_model(m)
                     entry = DISCOVERED.get(mid)
                     if entry is None:
@@ -1555,6 +1557,19 @@ def _scrub_relay_headers(headers):
     return out
 
 
+# RED-TEAM R3 (RT9): model ids arrive from upstream listings and reach
+# client-facing response headers (X-Redact-Failover, the roster). A hostile
+# id carrying CR/LF is a response-splitting payload - control characters
+# are stripped at ingestion and again at the header sink.
+_UNSAFE_HDR = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _safe_mid(mid):
+    if not isinstance(mid, str):
+        return mid
+    return _UNSAFE_HDR.sub("", mid)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1697,7 +1712,7 @@ class Handler(BaseHTTPRequestHandler):
                     if attempt > 1 and primary_mid:
                         # hop visibility: the client must be able to tell
                         # that the answering model is not the requested one
-                        rhdrs["X-Redact-Failover"] = f"{primary_mid} -> {mid or route}"
+                        rhdrs["X-Redact-Failover"] = f"{_safe_mid(primary_mid)} -> {_safe_mid(mid or route)}"
                     self._relay(status, payload, _scrub_relay_headers(rhdrs))
                     audit(route + hop_rest, hits, len(b2), status, b2, attempt, model=mid)
                     _passive_verdict(mid, status)   # S3: real traffic = free evidence
