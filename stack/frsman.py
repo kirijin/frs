@@ -98,6 +98,36 @@ def http(url, method="GET", data=None, headers=None, timeout=45):
         return None, (type(e).__name__ + ": " + str(e)[:120]).encode()
 
 
+def http_stream(url, dest, max_bytes, timeout=45):
+    """GET url -> stream to dest, hard-capped at max_bytes.
+
+    Returns (status, None) on success, (status/error, detail-bytes) on
+    failure - same shape as http() so fetch_stage's handling is uniform.
+    The stack tarball is ~100KB; the cap keeps a rogue or hijacked
+    response from exhausting memory."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status != 200:
+                return r.status, None
+            got = 0
+            with open(dest, "wb") as f:
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > max_bytes:
+                        f.truncate(0)
+                        return None, b"response exceeds the size cap"
+                    f.write(chunk)
+            return r.status, None
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()[:400]
+    except Exception as e:
+        return None, (type(e).__name__ + ": " + str(e)[:120]).encode()
+
+
 LAUNCH_PLIST = {
     "frs-carrier": "frs.carrier.plist",
     "frs-gsb": "frs.gsb.plist",
@@ -442,18 +472,23 @@ def fetch_stage(ref):
         print("stamped repo looks invalid (%r) - refusing to fetch" % repo[:40])
         return None
     stage = tempfile.mkdtemp(prefix="frs-stage-")
-    tarball = os.path.join(stage, "..", "frs-stack.tar.gz")
+    # the tarball lives INSIDE the mkdtemp dir: a fixed name next to it
+    # (/tmp/frs-stack.tar.gz) collides across concurrent updates
+    tarball = os.path.join(stage, "frs-stack.tar.gz")
+    # streamed with a cap: an unbounded r.read() of a network response is
+    # a memory-exhaustion surface; the stack tarball is ~100KB, cap 64MB
+    max_bytes = 64 * 1024 * 1024
     url = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (repo, ref)
-    st, body = http(url, timeout=120)
+    st, body = http_stream(url, tarball, max_bytes, timeout=120)
     if st != 200:
         url = "https://codeload.github.com/%s/tar.gz/refs/tags/%s" % (repo, ref)
-        st, body = http(url, timeout=120)
+        st, body = http_stream(url, tarball, max_bytes, timeout=120)
     if st != 200:
-        print("stack fetch failed (%s)" % st)
+        print("stack fetch failed (HTTP %s) from %s (ref %s) - the stamped "
+              "repo moved or the ref is gone; re-run the installer or pass "
+              "FRS_REPO=<owner>/<name>" % (st, repo, ref))
         return None
     tf = tarball
-    with open(tf, "wb") as f:
-        f.write(body)
     import shutil as _sh
     with tarfile.open(tf, "r:gz") as t:
         # validate members BEFORE extraction: filter="data" (3.12+) already
