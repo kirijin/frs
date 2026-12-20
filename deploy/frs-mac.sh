@@ -130,6 +130,11 @@ mkdir -p "$ROOT"
 for f in redactproxy.py frsman.py test_ordering.py test_failover_guard.py test_compaction.py smoke.py agentic-probe.py; do
   [ -f "$STAGE/stack/$f" ] && cp -f "$STAGE/stack/$f" "$ROOT/$f"
 done
+# the carrier itself stages as .new: py_compile + the gates run BEFORE the
+# swap, and the OLD live copy sits in .prev until they pass (Linux
+# install_carrier parity - staging over the live file left failing-gate
+# code live with no rollback)
+[ -f "$STAGE/stack/redactproxy.py" ] && cp -f "$STAGE/stack/redactproxy.py" "$ROOT/redactproxy.py.new"
 for f in catalog.json routes.json rules.json key_shapes.json; do
   if [ -f "$STAGE/stack/templates/$f" ] && [ ! -f "$ROOT/$f" ]; then
     cp "$STAGE/stack/templates/$f" "$ROOT/$f"   # virgin-only: never clobber live configs
@@ -143,19 +148,22 @@ ok "staged at $ROOT (live configs never clobbered)"
 
 # ---- 6. gates (the portable subset)
 step "6. gates"
-"$VPY" -m py_compile "$ROOT/redactproxy.py" || die "staged proxy does not compile"
+"$VPY" -m py_compile "$ROOT/redactproxy.py.new" || die "staged proxy does not compile"
+PREV=0
+if [ -f "$ROOT/redactproxy.py" ]; then
+  mkdir -p "$ROOT/.prev" 2>/dev/null
+  cp -f "$ROOT/redactproxy.py" "$ROOT/.prev/redactproxy.py"
+  PREV=1
+fi
+mv -f "$ROOT/redactproxy.py.new" "$ROOT/redactproxy.py"
 for t in test_ordering.py test_failover_guard.py test_compaction.py; do
   if [ -f "$ROOT/$t" ]; then
     ( cd "$ROOT" && REDSRC="$ROOT" "$VPY" "$t" >/dev/null 2>&1 ) \
-      || die "$t regression failed - previous version kept"
+      || { [ "$PREV" = "1" ] && cp -f "$ROOT/.prev/redactproxy.py" "$ROOT/redactproxy.py"; die "$t regression failed - previous version restored"; }
     ok "$t passes"
   fi
 done
-if [ -f "$ROOT/redactproxy.py" ] && [ ! -d "$ROOT/.prev" ]; then
-  mkdir -p "$ROOT/.prev" 2>/dev/null
-fi
-cp -f "$STAGE/stack/redactproxy.py" "$ROOT/.prev/redactproxy.py" 2>/dev/null || true
-ok "gates passed - previous version preserved via .prev on swap"
+ok "gates passed - previous version preserved via .prev"
 
 # ---- 7. canonical env + state stamp
 step "7. canonical env"
@@ -176,7 +184,9 @@ try:
     with open(path) as f: s = json.load(f)
 except Exception: pass
 s["resolved_commit"], s["repo"], s["ref"], s["gsb_ver"] = stamp, repo, ref, gsbver
-with open(path, "w") as f: json.dump(s, f, indent=1)
+import os
+with open(path + ".tmp", "w") as f: json.dump(s, f, indent=1)
+os.replace(path + ".tmp", path)
 print("state stamped (resolved_commit %s, gsb %s)" % (stamp[:7], gsbver))
 PYEOF
 )"
@@ -192,7 +202,7 @@ step "8. carrier launchd service"
 PLIST_D="$HOME/Library/LaunchAgents"
 mkdir -p "$PLIST_D"
 CARRIER_PLIST="$PLIST_D/frs.carrier.plist"
-cat > "$CARRIER_PLIST" <<PLIST
+cat > "$CARRIER_PLIST.tmp" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -217,6 +227,7 @@ cat > "$CARRIER_PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
+mv -f "$CARRIER_PLIST.tmp" "$CARRIER_PLIST"
 plutil -lint "$CARRIER_PLIST" >/dev/null || die "carrier plist invalid (plutil lint)"
 launchctl bootout "gui/$UID_N/frs.carrier" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$UID_N" "$CARRIER_PLIST" || die "launchctl bootstrap failed (frs.carrier)"
@@ -251,7 +262,7 @@ fi
 GCONF="$GSBDIR/config.env"
 if [ ! -f "$GCONF" ]; then
   key="$("$VPY" -c 'import secrets;print(secrets.token_hex(24))')"
-  printf 'BRIDGE_HOST=127.0.0.1\nBRIDGE_PORT=20133\nBRIDGE_API_KEY=%s\nBRIDGE_WEB_UI=true\n' "$key" > "$GCONF"
+  printf 'BRIDGE_HOST=127.0.0.1\nBRIDGE_PORT=20133\nBRIDGE_API_KEY=%s\nBRIDGE_WEB_UI=true\n' "$key" > "$GCONF.tmp" && mv "$GCONF.tmp" "$GCONF"
   chmod 600 "$GCONF"
   ok "config.env created (random pool key)"
 else
@@ -263,7 +274,7 @@ printf 'GSB_API_KEY=%s\n' "$confkey" >> "$ENVF.tmp"
 mv -f "$ENVF.tmp" "$ENVF"
 chmod 600 "$ENVF"
 GSB_PLIST="$PLIST_D/frs.gsb.plist"
-cat > "$GSB_PLIST" <<PLIST
+cat > "$GSB_PLIST.tmp" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -281,6 +292,7 @@ cat > "$GSB_PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
+mv -f "$GSB_PLIST.tmp" "$GSB_PLIST"
 plutil -lint "$GSB_PLIST" >/dev/null || die "gsb plist invalid (plutil lint)"
 launchctl bootout "gui/$UID_N/frs.gsb" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$UID_N" "$GSB_PLIST" || die "launchctl bootstrap failed (frs.gsb)"
@@ -298,7 +310,7 @@ fi
 # ---- 10. updateability notifier (launchd timer, every 6h)
 step "10. updateability notifier"
 NOTIFY_PLIST="$PLIST_D/frs.version-check.plist"
-cat > "$NOTIFY_PLIST" <<PLIST
+cat > "$NOTIFY_PLIST.tmp" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -317,6 +329,7 @@ cat > "$NOTIFY_PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
+mv -f "$NOTIFY_PLIST.tmp" "$NOTIFY_PLIST"
 plutil -lint "$NOTIFY_PLIST" >/dev/null || die "notifier plist invalid (plutil lint)"
 launchctl bootout "gui/$UID_N/frs.version-check" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$UID_N" "$NOTIFY_PLIST" || die "launchctl bootstrap failed (frs.version-check)"
@@ -381,7 +394,7 @@ else
       if [ "$gates_ok" = "1" ]; then
         BUNBIN="$(command -v bun)"
         OC_PLIST="$ROOT/frs.opencode.plist"
-        cat > "$OC_PLIST" <<PLIST
+        cat > "$OC_PLIST.tmp" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -408,6 +421,7 @@ else
 </dict>
 </plist>
 PLIST
+        mv -f "$OC_PLIST.tmp" "$OC_PLIST"
         plutil -lint "$OC_PLIST" >/dev/null || die "opencode plist invalid (plutil lint)"
         launchctl bootout "gui/$UID_N/frs.opencode" >/dev/null 2>&1 || true
         launchctl bootstrap "gui/$UID_N" "$OC_PLIST" || die "launchctl bootstrap failed (frs.opencode)"

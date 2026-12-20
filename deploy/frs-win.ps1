@@ -111,10 +111,15 @@ try { $stamp = (Invoke-RestMethod -Uri ("https://api.github.com/repos/" + $Repo 
 # ---- 5. stage (flat at the stack root)
 Step "5. stage"
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
-foreach ($f in @('redactproxy.py','frsman.py','frs-notify.ps1','test_ordering.py','test_failover_guard.py','test_compaction.py','smoke.py','agentic-probe.py')) {
+foreach ($f in @('frsman.py','frs-notify.ps1','test_ordering.py','test_failover_guard.py','test_compaction.py','smoke.py','agentic-probe.py')) {
   $src = Join-Path $stage "stack\$f"
   if (Test-Path $src) { Copy-Item $src (Join-Path $Root $f) -Force }
 }
+# the carrier stages as .new: gates run before the swap, the old live copy
+# sits in .prev until they pass (Linux/macOS parity - a gate failure must
+# leave the previous version live, not the failing one)
+$carrierSrc = Join-Path $stage 'stack\redactproxy.py'
+if (Test-Path $carrierSrc) { Copy-Item $carrierSrc (Join-Path $Root 'redactproxy.py.new') -Force }
 foreach ($f in @('catalog.json','routes.json','rules.json','key_shapes.json')) {
   $src = Join-Path $stage "stack\templates\$f"
   $dst = Join-Path $Root $f
@@ -128,8 +133,15 @@ Ok "staged at $Root (live configs never clobbered)"
 
 # ---- 6. gates (the portable subset)
 Step "6. gates"
-& $py -m py_compile (Join-Path $Root 'redactproxy.py')
+& $py -m py_compile (Join-Path $Root 'redactproxy.py.new')
 if ($LASTEXITCODE -ne 0) { Fail "staged proxy does not compile" }
+$prev = $false
+if (Test-Path (Join-Path $Root 'redactproxy.py')) {
+  New-Item -ItemType Directory -Path (Join-Path $Root '.prev') -Force | Out-Null
+  Copy-Item (Join-Path $Root 'redactproxy.py') (Join-Path $Root '.prev\redactproxy.py') -Force
+  $prev = $true
+}
+Move-Item (Join-Path $Root 'redactproxy.py.new') (Join-Path $Root 'redactproxy.py') -Force
 foreach ($t in @('test_ordering.py','test_failover_guard.py','test_compaction.py')) {
   $tf = Join-Path $Root $t
   if (Test-Path $tf) {
@@ -137,11 +149,14 @@ foreach ($t in @('test_ordering.py','test_failover_guard.py','test_compaction.py
     & $py $tf 2>&1 | Out-Null
     $rc = $LASTEXITCODE
     Pop-Location
-    if ($rc -ne 0) { Fail "$t regression failed - previous version kept" }
+    if ($rc -ne 0) {
+      if ($prev) { Copy-Item (Join-Path $Root '.prev\redactproxy.py') (Join-Path $Root 'redactproxy.py') -Force }
+      Fail "$t regression failed - previous version restored"
+    }
     Ok "$t passes"
   }
 }
-Ok "gates passed - previous version preserved via .prev on swap"
+Ok "gates passed - previous version preserved via .prev"
 
 # ---- 7. env_init (canonical keys)
 Step "7. canonical env"
@@ -157,7 +172,9 @@ if ($null -eq $st) { $st = New-Object PSObject }
 $st | Add-Member -MemberType NoteProperty -Name resolved_commit -Value $stamp -Force
 $st | Add-Member -MemberType NoteProperty -Name repo -Value $Repo -Force
 $st | Add-Member -MemberType NoteProperty -Name ref -Value $Ref -Force
-$st | ConvertTo-Json -Depth 5 | Set-Content $stPath -Encoding ascii
+$stTmp = $stPath + '.tmp'
+$st | ConvertTo-Json -Depth 5 | Set-Content $stTmp -Encoding ascii
+Move-Item $stTmp $stPath -Force
 if (Test-Path $stPath) { Ok ("state stamped (resolved_commit " + $stamp.Substring(0, [Math]::Min(7, $stamp.Length)) + ")") } else { Warn "state stamp write failed" }
 icacls $EnvF /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
 # key scan: API-ish keys from a legacy hermes dotenv when present (once)
@@ -201,7 +218,7 @@ $gsbExe = Join-Path $GsbDir ("gsb_windows_$arch.exe")
 $haveGsb = Test-Path $gsbExe
 if (-not $haveGsb) {
   New-Item -ItemType Directory -Path $GsbDir -Force | Out-Null
-  $exe = Join-Path $GsbDir ("gsb_windows_$arch.exe")
+  $exe = Join-Path $GsbDir ("gsb_windows_$arch.exe.tmp")
   Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/azrinaldi/gemini-stealth-bridge/releases/download/$GsbVer/gsb_windows_$arch.exe" -OutFile $exe
   $sums = Join-Path $GsbDir 'SHA256SUMS'
   Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/azrinaldi/gemini-stealth-bridge/releases/download/$GsbVer/SHA256SUMS" -OutFile $sums
@@ -214,7 +231,8 @@ if (-not $haveGsb) {
 $conf = Join-Path $GsbDir 'config.env'
 if (-not (Test-Path $conf)) {
   $key = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-  Set-Content -NoNewline -Encoding ASCII -Path $conf -Value ("BRIDGE_HOST=127.0.0.1`nBRIDGE_PORT=20133`nBRIDGE_API_KEY=$key")
+  Set-Content -NoNewline -Encoding ASCII -Path ($conf + '.tmp') -Value ("BRIDGE_HOST=127.0.0.1`nBRIDGE_PORT=20133`nBRIDGE_API_KEY=$key")
+  Move-Item ($conf + '.tmp') $conf -Force
   Ok "config.env created (random pool key)"
 } else { Ok "config.env kept" }
 $confKey = ((Get-Content $conf) | Where-Object { $_ -like 'BRIDGE_API_KEY=*' }) -replace 'BRIDGE_API_KEY=', ''
