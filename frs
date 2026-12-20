@@ -28,7 +28,7 @@ install_bun() { # bun via github zip + python zipfile — no unzip dependency
     || { fail "bun download failed"; return 1; }
   python3 -m zipfile -e "$tmp/bun.zip" "$tmp/" \
     && mkdir -p "$HOME/.bun/bin" \
-    && install -m 755 "$tmp/bun-linux-${arch}/bun" "$HOME/.bun/bin/bun" \
+    && { rm -f "$HOME/.bun/bin/bun"; install -m 755 "$tmp/bun-linux-${arch}/bun" "$HOME/.bun/bin/bun"; } \
     && ok "bun installed ($(${HOME}/.bun/bin/bun --version 2>/dev/null))" \
     || { fail "bun extract failed"; return 1; }
   rm -rf "$tmp"
@@ -81,7 +81,10 @@ for p in parts[:-1]: cur = cur.setdefault(p, {})
 try: val = json.loads(val)
 except Exception: pass
 cur[parts[-1]] = val
-json.dump(s, open(path, "w"), indent=1)
+import os
+with open(path + ".tmp", "w") as f:
+    json.dump(s, f, indent=1)
+os.replace(path + ".tmp", path)   # a crash mid-write must not truncate state
 EOF
 }
 
@@ -226,10 +229,11 @@ env_upsert() { # env_upsert KEY VALUE (value may be empty string)
   [ "$DRY_RUN" = "1" ] && { say "  DRY  env $1=<hidden>"; return; }
   touch "$ENVF"; chmod 600 "$ENVF"
   if grep -q "^$1=" "$ENVF"; then
-    sed -i "s|^$1=.*|$1=$2|" "$ENVF"
+    sed "s|^$1=.*|$1=$2|" "$ENVF" > "$ENVF.tmp" && mv "$ENVF.tmp" "$ENVF"
   else
     printf '\n%s=%s\n' "$1" "$2" >> "$ENVF"
   fi
+  chmod 600 "$ENVF" 2>/dev/null || true
 }
 
 prune_backups() { # keep newest 5 per backup pattern (Q6: unbounded growth)
@@ -290,7 +294,10 @@ canon = [l for l in envf.read_text(encoding="utf-8").splitlines()
          if "=" in l and not l.startswith("#") and l.split("=", 1)[0].strip() not in have]
 block = [M0] + canon + [M1]
 while body and body[-1] == "": body.pop()
-dst.write_text("\n".join(body + block) + "\n", encoding="utf-8")
+import os
+tmp = dst.with_suffix(dst.suffix + ".frs-tmp")
+tmp.write_text("\n".join(body + block) + "\n", encoding="utf-8")
+os.replace(tmp, dst)   # a crash mid-write must not truncate the agent's env
 PYEOF
           chmod 600 "$dst"
         fi
@@ -353,7 +360,7 @@ install_carrier() {
   [ -f "$CARRIER_DIR/test_failover_guard.py" ] && ok "failover ctx-guard regression passes" || true
   ensure_unit_dir
   local unit="$UNIT_DIR/redact-proxy.service"
-  cat > "$unit" <<EOF
+  cat > "$unit.tmp" <<EOF
 [Unit]
 Description=Free-Redacted Stack carrier (redact-proxy)
 After=network-online.target
@@ -371,6 +378,7 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF
+  mv "$unit.tmp" "$unit"   # a torn unit file breaks daemon-reload
   systemctl --user daemon-reload >/dev/null 2>&1 || true
   # activate: restart (not just enable --now) so an update takes effect
   # immediately — with the carrier's graceful drain, an in-flight request
@@ -452,7 +460,7 @@ install_gsb() {
       && curl -fsSL --retry 2 -o "$tmp/SHA256SUMS" \
         "https://github.com/azrinaldi/gemini-stealth-bridge/releases/download/${ver}/SHA256SUMS"; then
       if ( cd "$tmp" && grep "${asset}" SHA256SUMS > one.sums && sha256sum --check one.sums >/dev/null 2>&1 ); then
-        install -m 755 "$tmp/$asset" "$bin" && ok "gsb ${ver} installed (SHA256 verified)"
+        { rm -f "$bin"; install -m 755 "$tmp/$asset" "$bin"; } && ok "gsb ${ver} installed (SHA256 verified)"
         ok_dl=1; rm -rf "$tmp"; break
       else
         warn "attempt ${attempt}: SHA256 mismatch — retrying"
@@ -466,7 +474,7 @@ install_gsb() {
   local conf="$GSB_DIR/config.env"
   if [ ! -f "$conf" ]; then
     local key; key="$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    umask 077; printf 'BRIDGE_HOST=127.0.0.1\nBRIDGE_PORT=%s\nBRIDGE_API_KEY=%s\nBRIDGE_WEB_UI=1\n' "$PORT_GSB" "$key" > "$conf"
+    umask 077; printf 'BRIDGE_HOST=127.0.0.1\nBRIDGE_PORT=%s\nBRIDGE_API_KEY=%s\nBRIDGE_WEB_UI=1\n' "$PORT_GSB" "$key" > "$conf.tmp" && mv "$conf.tmp" "$conf"
     chmod 600 "$conf"; ok "config.env created (UI on for onboarding — flip BRIDGE_WEB_UI=0 after)"
   else
     ok "config.env kept"
@@ -720,7 +728,7 @@ EOF
     remove)
       [ -n "${1:-}" ] || die "usage: frs keys remove NAME"
       [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid key name: $1"
-      [ "$DRY_RUN" = "1" ] || sed -i "/^$1=/d" "$ENVF"
+      [ "$DRY_RUN" = "1" ] || { sed "/^$1=/d" "$ENVF" > "$ENVF.tmp" && mv "$ENVF.tmp" "$ENVF"; }
       keys_resync
       ok "key $1 removed"
       ;;
@@ -745,10 +753,13 @@ cmd_modify() {
       --route)
         local prefix="$2" target="$3"; shift 3
         python3 - "$CARRIER_DIR/routes.json" "$prefix" "$target" <<'EOF'
-import json, sys
+import json, sys, os
 r = json.load(open(sys.argv[1]))
 r[sys.argv[2]] = sys.argv[3]
-json.dump(r, open(sys.argv[1], "w"), indent=1)
+tmp = sys.argv[1] + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(r, f, indent=1)
+os.replace(tmp, sys.argv[1])   # the carrier reads this on restart - never torn
 EOF
         ok "route $prefix -> $target (carrier restarts)"
         systemctl --user restart redact-proxy 2>/dev/null || true
@@ -1231,6 +1242,13 @@ cmd_uninstall() {
     python3 "$AGPY" unregister || warn "agent unregister had failures (see above)"
   fi
   local stamp; stamp="$(date +%s)"
+  # keys backup FIRST: the hermes .env restore below filters frs lane keys
+  # against this backup, and the purge must never run before it exists
+  if [ -f "$ENVF" ]; then
+    local kb="$HOME/.frs-keys-backup-$stamp"
+    cp "$ENVF" "$kb" && chmod 600 "$kb"
+    ok "lane keys backed up to $kb (values never displayed; delete the file when you no longer want them)"
+  fi
   local oldest; oldest="$(ls -t "$HOME"/.hermes/.env.frs-backup-* 2>/dev/null | tail -1 || true)"
   local dst="$HOME/.hermes/.env"
   if [ -f "$dst" ] && [ -n "$oldest" ] && [ -f "$oldest" ]; then
@@ -1270,11 +1288,6 @@ PYEOF
   rm -f "$UNIT_DIR/frs-version-check.timer" "$UNIT_DIR/frs-version-check.service"
   systemctl --user daemon-reload >/dev/null 2>&1 || true
   ok "notifier timer removed"
-  if [ -f "$ENVF" ]; then
-    local kb="$HOME/.frs-keys-backup-$stamp"
-    cp "$ENVF" "$kb" && chmod 600 "$kb"
-    ok "lane keys backed up to $kb (values never displayed; delete the file when you no longer want them)"
-  fi
   rm -rf "$CARRIER_DIR" "$GSB_DIR" "$BRIDGE_DIR" "$FRS_HOME" "$HOME/.config/frs"
   ok "frs directories purged"
   ok "uninstall complete - frs is gone"
