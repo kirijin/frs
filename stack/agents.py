@@ -54,16 +54,21 @@ GUIDED = {
             " The CLI mode reads kilo.jsonc - adapter pending." % CARRIER,
     "cursor": "Cursor: Settings > Models > OpenAI API Key > Override Base URL"
               " %s. WARNING: the override is global - Cursor's managed models"
-              " route through it while active." % CARRIER,
+              " route through it while active. (verify-in-build: the vendor"
+              " docs are unverifiable from here - docs.cursor.com serves"
+              " another product.)" % CARRIER,
     "cline": "Cline: Settings > Providers > API Provider = OpenAI Compatible;"
             " base URL %s, key REDACT_API_KEY." % CARRIER,
     "roo": "Roo Code (archived 2026-05; the successor is Kilo Code - use the"
            " Kilo checklist): Settings > Providers > OpenAI Compatible;"
            " base URL %s, key REDACT_API_KEY." % CARRIER,
     "windsurf": "Windsurf: Settings > Windsurf Settings > Models > Custom"
-                " (OpenAI-compatible): base URL %s, key REDACT_API_KEY." % CARRIER,
+                " (OpenAI-compatible): base URL %s, key REDACT_API_KEY."
+                " (verify-in-build: the vendor docs redirect to devin.ai"
+                " - unverifiable from here.)" % CARRIER,
     "openhands": "OpenHands: Settings > LLM > Advanced: base URL %s,"
-                 " key REDACT_API_KEY, model any id from frs health." % CARRIER,
+                 " key REDACT_API_KEY, model with the openai/ prefix"
+                 " (openai/<id from frs health>)." % CARRIER,
     "lmstudio": "LM Studio: the remote endpoints are UI/plugin-managed."
                 " Install the openai-compat-endpoint plugin and set base URL"
                 " %s. (LM Studio also SERVES local models on :1234/v1 -"
@@ -71,10 +76,18 @@ GUIDED = {
     "zed": "Zed: settings.json is JSONC (comments) - a JSON round-trip"
             "would destroy them. Settings > Agent Settings > LLM Providers:"
             " add an OpenAI-compatible provider with api_url %s; the key"
-            " is the env var REDACT_API_KEY. Re-run frs agents register"
+            " goes in an ENV VAR named FREE_REDACTED_API_KEY (export it"
+            " from ~/.config/frs/env.sh) and is referenced via"
+            " api_key_env_var - never a raw key in settings.json (Zed"
+            " keeps secrets in the keychain). Re-run frs agents register"
             " to regenerate after roster changes." % CARRIER,
     "cherry": "Cherry Studio: Settings > Model Provider > OpenAI-compatible;"
               " base URL %s, key REDACT_API_KEY." % CARRIER,
+    "jan": "Jan: Settings > Model Provider > OpenAI-compatible; base URL"
+           " %s, key REDACT_API_KEY. (Demoted to guided R12: the TOML"
+           " provider schema is undocumented upstream - the write returns"
+           " when verified against janhq/jan source.)"
+           % CARRIER,
     "msty": "Msty: Settings > Providers > Custom (OpenAI-compatible);"
             " base URL %s, key REDACT_API_KEY." % CARRIER,
     "anythingllm": "AnythingLLM: Settings > LLM Preference > Generic OpenAI;"
@@ -82,9 +95,6 @@ GUIDED = {
 }
 
 EXCLUDED = {
-    "codex": "Codex CLI speaks ONLY the Responses API (wire_api ="
-             " \"responses\"); the carrier serves Chat Completions. Excluded"
-             " until the carrier grows a /v1/responses adapter.",
     "claude-code": "Claude Code speaks the Anthropic wire (/v1/messages);"
                    " the carrier does not serve that shape. Excluded.",
     "gemini-cli": "Gemini CLI speaks the Google wire by default. Excluded.",
@@ -124,13 +134,14 @@ REGISTRY = [
         "config": "~/librechat.yaml",
         "block": ("endpoints:\n"
                   "  custom:\n"
-                  "    free-redacted:\n"
-                  "      apiKey: REDACT_API_KEY\n"
+                  "    - name: Free-Redacted\n"
+                  "      apiKey: ***\n"
                   "      baseURL: %s\n"
                   "      models:\n"
                   "        default: [from-frs-health]\n"),
-        "note": "Docker deployments: the config is mounted - restart the"
-                " stack after registration",
+        "note": "endpoints.custom is a LIST with required name (the doc"
+                " study) - an already-populated custom list is left alone"
+                " (the merge skips when the sub-key exists)",
     },
     {
         "name": "continue", "tier": 2, "fmt": "yaml",
@@ -138,12 +149,17 @@ REGISTRY = [
         "config": "~/.continue/config.yaml",
         "block": ("models:\n"
                   "  - model: from-frs-health\n"
-                  "    title: Free-Redacted\n"
+                  "    name: Free-Redacted\n"
                   "    provider: openai\n"
                   "    apiBase: %s\n"
-                  "    apiKey: REDACT_API_KEY\n"
+                  "    apiKey: ***\n"
                   "    roles: [chat]\n"),
-        "note": "add more model entries for each frs model id you want",
+        "fresh_prelude": ("name: frs-free-redacted\n"
+                           "version: 0.0.1\n"
+                           "schema: v2024-10-01\n"),
+        "note": "name is required (title is legacy); a fresh config needs"
+                " name/version/schema - added via fresh_prelude on empty"
+                " files only, never merged into an existing header",
     },
     {
         "name": "opencode", "tier": 2, "fmt": "json",
@@ -174,14 +190,17 @@ REGISTRY = [
         "note": "pi reads models.json overrides above built-in providers",
     },
     {
-        "name": "jan", "tier": 2, "fmt": "toml",
-        "detect_path": "~/.jan", "bin": "jan",
-        "config": "~/.jan/config.toml",
-        "block": ("\n[providers.free-redacted]\n"
-                  "api-type = \"openai\"\n"
-                  "base-url = \"%s\"\n"
-                  "api-key-env = \"REDACT_API_KEY\"\n"),
-        "note": "the provider appears in /model and /settings",
+        "name": "codex", "tier": 2, "fmt": "toml",
+        "detect_path": "~/.codex", "bin": "codex",
+        "config": "~/.codex/config.toml",
+        "block": ("\n[model_providers.free-redacted]\n"
+                  "name = \"Free-Redacted\"\n"
+                  "base_url = \"%s\"\n"
+                  "env_key = \"REDACT_API_KEY\"\n"
+                  "wire_api = \"chat\"\n"),
+        "note": "the provider is registered, not activated - switch with"
+                " model_provider=free-redacted in config.toml or -m; the"
+                " wire is chat completions (wire_api), not responses",
     },
 ]
 
@@ -280,14 +299,17 @@ def _toplevel_key(line):
     return m.group(1) if m else None
 
 
-def _compose_block(base, block, fmt):
+def _compose_block(base, block, fmt, prelude=None):
     """The full marked-block text for the cleaned config `base`.
     yaml only: when the block's first line names a top-level key that
     ALREADY exists bare at column 0 (e.g. `providers:`), the marked body
     is merged INTO that section instead of appending a duplicate top-level
     key at EOF (the appendage bug: two `providers:` keys break the file).
     Markers stay at column 0 - yaml ignores comment indentation, and
-    _remove_block matches the exact marker lines wherever they sit."""
+    _remove_block matches the exact marker lines wherever they sit.
+    prelude (R12): for a FRESH file (empty base) the prelude lines go
+    before the block - Continue needs name/version/schema at the top
+    level; a merge into an existing file never adds them."""
     lines = block.rstrip("\n").split("\n")
     body = lines[1:]
     m = re.match(r"^([A-Za-z_][A-Za-z0-9_.-]*)\s*:\s*$", lines[0]) if lines else None
@@ -309,18 +331,20 @@ def _compose_block(base, block, fmt):
                                         (" ", "\t", "#")):
                 j += 1
             return "\n".join(src[:j] + [M0] + body + [M1] + src[j:]) + "\n"
-    new = (base + "\n\n" if base.strip() else "") \
-        + M0 + "\n" + block.rstrip("\n") + "\n" + M1 + "\n"
+    prefix = (base + "\n\n") if base.strip() else (prelude or "")
+    new = prefix + M0 + "\n" + block.rstrip("\n") + "\n" + M1 + "\n"
     return new
 
 
-def _upsert_block(path, block, fmt="yaml"):
-    """Append or replace the marked block. Returns (changed, backup)."""
+def _upsert_block(path, block, fmt="yaml", fresh_prelude=None):
+    """Append or replace the marked block. Returns (changed, backup).
+    fresh_prelude (R12): written before the block on a FRESH file only."""
     p = pathlib.Path(path)
     backup = None
     src = p.read_text(encoding="utf-8") if p.exists() else ""
     cleaned, had = _remove_block(src)
-    new = _compose_block(cleaned.rstrip("\n"), block, fmt)
+    new = _compose_block(cleaned.rstrip("\n"), block, fmt,
+                         prelude=fresh_prelude)
     if new != src:
         if p.exists():
             backup = "%s.frs-backup-%d" % (path, int(time.time()))
@@ -368,7 +392,8 @@ def _apply(entry, roster_hint):
     block = entry["block"] % CARRIER if "%s" in entry.get("block", "") \
         else entry.get("block", "")
     if fmt in ("yaml", "toml"):
-        changed, backup = _upsert_block(path, block, fmt=fmt)
+        changed, backup = _upsert_block(path, block, fmt=fmt,
+                                        fresh_prelude=entry.get("fresh_prelude"))
     elif fmt == "json":
         pk = entry.get("provider_key", PROVIDER_ID)
         prov = json.loads(json.dumps(entry["provider"]))  # deep copy

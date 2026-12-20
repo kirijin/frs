@@ -40,8 +40,8 @@ with tempfile.TemporaryDirectory() as td:
     check("every row has detect info",
           all(("detect_path" in e) for e in agents.REGISTRY), True)
     check("guided and excluded never get writers",
-          all("config" not in g for g in agents.GUIDED.values()) and
-          all("config" not in g for g in agents.EXCLUDED.values()), True)
+          all(isinstance(g, str) for g in agents.GUIDED.values()) and
+          all(isinstance(g, str) for g in agents.EXCLUDED.values()), True)
     check("provider id is free-redacted",
           agents.PROVIDER_ID, "free-redacted")
 
@@ -178,18 +178,76 @@ with tempfile.TemporaryDirectory() as td:
     except SystemExit:
         check("broken json raises SystemExit", True, True)
 
-    # ---- jan: toml round-trip ----------------------------------------
-    jcfg = home / ".jan" / "config.toml"
-    jcfg.parent.mkdir(parents=True, exist_ok=True)
-    jcfg.write_text("[ui]\ntheme = \"light\"\n", encoding="utf-8")
-    jentry = [e for e in agents.REGISTRY if e["name"] == "jan"][0]
-    changed, _, _ = agents._apply(jentry, "test-model")
-    check("jan write changed", changed, True)
-    ok, detail = agents._parse_ok(str(jcfg), "toml")
-    check("jan toml parses", ok, True)
-    t = jcfg.read_text(encoding="utf-8")
-    check("jan user table survives", 'theme = "light"' in t, True)
-    check("jan frs table present", "[providers.free-redacted]" in t, True)
+    # ---- codex: toml round-trip (the jan slot: jan demoted to guided) --
+    ccfg = home / ".codex" / "config.toml"
+    ccfg.parent.mkdir(parents=True, exist_ok=True)
+    ccfg.write_text("[ui]\ntheme = \"light\"\n", encoding="utf-8")
+    centry = [e for e in agents.REGISTRY if e["name"] == "codex"][0]
+    changed, _, _ = agents._apply(centry, "test-model")
+    check("codex write changed", changed, True)
+    ok, detail = agents._parse_ok(str(ccfg), "toml")
+    check("codex toml parses", ok, True)
+    t = ccfg.read_text(encoding="utf-8")
+    check("codex user table survives", 'theme = "light"' in t, True)
+    check("codex frs table present",
+          "[model_providers.free-redacted]" in t, True)
+    check("codex wire_api chat", 'wire_api = "chat"' in t, True)
+
+    # ---- librechat: endpoints.custom is a LIST with required name ------
+    lcfg = home / "librechat.yaml"
+    lentry = [e for e in agents.REGISTRY if e["name"] == "librechat"][0]
+    agents._apply(lentry, "test-model")          # fresh (absent) file
+    t = lcfg.read_text(encoding="utf-8")
+    ok, detail = agents._parse_ok(str(lcfg), "yaml")
+    check("librechat fresh parse ok", ok, True)
+    check("librechat list shape", "    - name: Free-Redacted" in t, True)
+    check("librechat apiKey placeholder", "apiKey: ***" in t, True)
+    # the already-populated custom list: the merge must leave it alone
+    lcfg.write_text("endpoints:\n  custom:\n    - name: Mine\n"
+                    "      apiKey: ***\n      baseURL: http://x\n"
+                    "      models:\n        default: [m]\n",
+                    encoding="utf-8")
+    changed, _, _ = agents._apply(lentry, "test-model")
+    check("librechat populated list untouched", changed, False)
+    t = lcfg.read_text(encoding="utf-8")
+    check("librechat populated list intact",
+          "    - name: Mine" in t and "Free-Redacted" not in t, True)
+
+    # ---- continue: name required + the fresh-file prelude --------------
+    cfg2 = home / ".continue" / "config.yaml"
+    cfg2.parent.mkdir(parents=True, exist_ok=True)
+    centry2 = [e for e in agents.REGISTRY if e["name"] == "continue"][0]
+    agents._apply(centry2, "test-model")         # fresh (absent) file
+    t = cfg2.read_text(encoding="utf-8")
+    ok, detail = agents._parse_ok(str(cfg2), "yaml")
+    check("continue fresh parse ok", ok, True)
+    check("continue fresh has name/version/schema",
+          "name: frs-free-redacted" in t and "version: 0.0.1" in t
+          and "schema: v2024-10-01" in t, True)
+    check("continue entry has name", "    name: Free-Redacted" in t, True)
+    check("continue no legacy title", "title:" in t, False)
+    # an existing file with the user's own header: no duplicate header keys
+    cfg2.write_text("name: my-continue\nversion: 9.9.9\n"
+                    "schema: v2024-10-01\n", encoding="utf-8")
+    agents._apply(centry2, "test-model")
+    t = cfg2.read_text(encoding="utf-8")
+    check("continue existing: user header kept",
+          "name: my-continue" in t and "version: 9.9.9" in t, True)
+    check("continue existing: no frs header dup",
+          t.count("name: frs-free-redacted"), 0)
+    check("continue existing: models merged", "models:" in t, True)
+
+    # ---- the guided checklists carry the doc-study corrections ---------
+    check("zed checklist names the right env var",
+          "FREE_REDACTED_API_KEY" in agents.GUIDED["zed"], True)
+    check("openhands model prefix", "openai/" in agents.GUIDED["openhands"],
+          True)
+    check("cursor marked verify-in-build",
+          "verify-in-build" in agents.GUIDED["cursor"], True)
+    check("windsurf marked verify-in-build",
+          "verify-in-build" in agents.GUIDED["windsurf"], True)
+    check("jan demoted to guided", "jan" in agents.GUIDED
+          and all(e["name"] != "jan" for e in agents.REGISTRY), True)
 
     # ---- scan: the report shape --------------------------------------
     import io
