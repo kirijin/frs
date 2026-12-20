@@ -504,6 +504,10 @@ def _carrier_configured(path, fmt, skip_frs=False):
     endpoint by hand before frs existed; adding our own block would
     duplicate the endpoint (the pollution the installer must avoid).
     The check is by endpoint, never by provider name.
+    RT29 (R9): the key/line filter accepted only keys containing 'url' -
+    a hand-configured `apiBase:` / `api_base:` entry (continue's schema)
+    pointed at the carrier INVISIBLY and frs duplicated the endpoint.
+    Keys carrying 'base' count too.
     skip_frs=True strips OUR block/entry first, so the scan answers
     'is the carrier configured by something other than frs'."""
     p = pathlib.Path(path)
@@ -525,7 +529,7 @@ def _carrier_configured(path, fmt, skip_frs=False):
         def _walk(o):
             if isinstance(o, dict):
                 for k, v in o.items():
-                    if isinstance(v, str) and "url" in k.lower() \
+                    if isinstance(v, str) and _endpoint_key(k) \
                             and _points_at_carrier(v):
                         return True
                     if _walk(v):
@@ -541,9 +545,17 @@ def _carrier_configured(path, fmt, skip_frs=False):
         s = line.strip()
         if s.startswith("#"):
             continue
-        if "url" in s.lower() and _points_at_carrier(s):
+        if _endpoint_key(s) and _points_at_carrier(s):
             return True
     return False
+
+
+def _endpoint_key(key_or_line):
+    """RT29: the key (or a full 'key: value' line) names an endpoint
+    setting - url/base families: baseUrl, base_url, apiBase, api_base,
+    api-base, endpoint... 'url' alone missed the base-named schemas."""
+    s = key_or_line.lower()
+    return "url" in s or "base" in s
 
 
 def _frs_registered(entry):
