@@ -14,6 +14,9 @@ Contracts under test:
   F3  A pruned primary yields an empty chain flagged to the caller, and
       pruned models vanish from /v1/models.
   F4  413 is not a failover status (payload cannot shrink by hopping).
+  RT13 The client body read is bounded: a negative (read until EOF),
+      over-cap or unparseable Content-Length is a named 413 and NEVER
+      reaches rfile.read; a bounded body reads exactly its length.
 
 Runs the proxy module in subprocesses against a synthetic fixture catalog
 (REDSRC override for CI, default = the installed carrier), like
@@ -155,6 +158,49 @@ try:
     out["dead_gate"] = [rp._dead_gate(s) for s in (2, 3, 4, 5, 6, 7, 0)]
 except Exception as e:
     out["reach_error"] = str(e)[:120]
+
+# RT13: the client body read is bounded. Drive _forward with a fake
+# handler; the refusal must fire BEFORE rfile.read is ever called, and a
+# bounded body must read exactly its declared length. Outside the try
+# above on purpose: a defect here must crash the runner loudly, not
+# dissolve into reach_error.
+import io as _io, email as _email, contextlib as _ctxlib
+class _SpyBody:
+    def __init__(self, data=b""):
+        self._buf = _io.BytesIO(data)
+        self.calls = []
+    def read(self, n=-1):
+        self.calls.append(n)
+        return self._buf.read(n)
+
+def _rt13(cl, body=b"", method="GET"):
+    h = rp.Handler.__new__(rp.Handler)
+    msg = _email.message.Message()
+    if cl is not None:
+        msg["Content-Length"] = cl
+    h.headers = msg
+    h.rfile = _SpyBody(body)
+    h.path = "/v1/models"          # served locally — no upstream
+    relayed = []
+    h._relay = lambda status, payload, hdrs: relayed.append((status, payload))
+    sink = _io.StringIO()          # capture the named-refusal print: it is
+    with _ctxlib.redirect_stdout(sink):   # evidence, and must not pollute
+        h._forward(method)                # the runner's JSON stdout
+    return h.rfile.calls, relayed, sink.getvalue()
+
+calls, relayed, named = _rt13(str(rp.MAX_REQUEST_BYTES + 1))
+out["rt13_cap"] = (calls,
+                   relayed[0][0] if relayed else None,
+                   json.loads(relayed[0][1])["error"]["type"] if relayed else None,
+                   "request body refused" in named)
+calls, relayed, named = _rt13("-1")     # read(-1) reads until EOF = unbounded
+out["rt13_neg"] = (calls, relayed[0][0] if relayed else None,
+                   "request body refused" in named)
+calls, relayed, named = _rt13("garbage")
+out["rt13_garbage"] = (calls, relayed[0][0] if relayed else None,
+                       "request body refused" in named)
+calls, relayed, named = _rt13("5", b"hello")
+out["rt13_pass"] = (calls, relayed[0][0] if relayed else None, named)
 print(json.dumps(out))
 '''
 
@@ -166,6 +212,7 @@ def run_case(td):
                REDACT_DISCOVERED=str(pathlib.Path(td) / "discovered.json"),
                REDACT_PRUNE_STATE=str(pathlib.Path(td) / "prune_state.json"),
                REDACT_DOTENV=str(pathlib.Path(td) / "no.env"),
+               REDACT_AUDIT=str(pathlib.Path(td) / "audit.jsonl"),
                REDSRC=home if False else str(pathlib.Path(os.environ["REDSRC"])) if "REDSRC" in os.environ else str(pathlib.Path.home() / ".redact-proxy"),
                REDACT_LISTEN="127.0.0.1:0",
                REDACT_UPSTREAM="https://default.example")
@@ -288,10 +335,21 @@ with tempfile.TemporaryDirectory() as td:
     check("dead gate ladder",
           g["dead_gate"], [300, 600, 1200, 2400, 3600, 3600, 300])
 
+    # ---- RT13: the client body read is bounded (wants are JSON-shaped:
+    # the runner round-trips through json.dumps, tuples arrive as lists) ----
+    check("RT13 over-cap: no read, named 413 + refusal logged", g["rt13_cap"],
+          [[], 413, "redactproxy_request_too_large", True])
+    check("RT13 negative CL: no read, named 413", g["rt13_neg"],
+          [[], 413, True])
+    check("RT13 garbage CL: no read, named 413", g["rt13_garbage"],
+          [[], 413, True])
+    check("RT13 bounded body reads exactly its length, serves locally",
+          g["rt13_pass"], [[5], 200, ""])
+
 if fails:
     print("GUARD FAIL")
     for f in fails:
         print("  ", f)
     sys.exit(1)
 print("GUARD PASS: real-model mirrors-only chains, hopper tiers (256K/1M/loose),")
-print("prune, roster, mirror-ctx, 413, ctx_source — all as contracted")
+print("prune, roster, mirror-ctx, 413, ctx_source, RT13 body cap — all as contracted")

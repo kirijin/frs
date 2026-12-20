@@ -656,6 +656,11 @@ PRUNE_MISS_LIMIT = int(os.environ.get("REDACT_PRUNE_MISSES", "2"))
 # 64MB covers any legitimate completion; error bodies are capped tighter.
 MAX_RESPONSE_BYTES = int(os.environ.get("REDACT_MAX_RESPONSE", "67108864"))
 MAX_ERROR_BYTES = 1 << 20
+# RT13 (R4 2026-12-20): the CLIENT body read had no cap — the T3 audit
+# bounded the upstream read but not the client side. rfile.read(-1)
+# (a negative Content-Length) reads until EOF and a huge positive length
+# reads GBs into RAM; a drive-by page can reach loopback (the RT1 class).
+MAX_REQUEST_BYTES = int(os.environ.get("REDACT_MAX_REQUEST", "67108864"))
 PRUNE_STATE_PATH = Path(os.environ.get("REDACT_PRUNE_STATE",
                                        HERE / "prune_state.json"))
 PRUNED_ACTIVE = set()   # mids currently suppressed (rebuilt atomically on save)
@@ -1577,7 +1582,24 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _forward(self, method):
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_cl = self.headers.get("Content-Length")
+        try:
+            length = int(raw_cl or 0)
+        except (TypeError, ValueError):
+            length = -1
+        if length < 0 or length > MAX_REQUEST_BYTES:
+            # RT13: a hostile or broken client must not OOM the carrier
+            # through an unbounded read(); the refusal is named, never silent
+            print(f"redactproxy: request body refused (Content-Length "
+                  f"{raw_cl!r} vs cap {MAX_REQUEST_BYTES}) - named 413",
+                  flush=True)
+            self.close_connection = True  # unread body bytes poison keep-alive
+            msg = json.dumps({"error": {"message":
+                "redactproxy: request body invalid or over the "
+                f"{MAX_REQUEST_BYTES // (1 << 20)}MB cap",
+                "type": "redactproxy_request_too_large"}}).encode()
+            self._relay(413, msg, {"Content-Type": "application/json"})
+            return
         body = self.rfile.read(length) if length else b""
         path = self.path
         hits = {}
