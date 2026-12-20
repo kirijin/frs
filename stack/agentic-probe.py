@@ -161,7 +161,8 @@ def main():
         rid = row["id"]
         if " [" not in rid:
             continue
-        label, rest = rid.split(" [", 1)
+        # RT22: the route tag is the LAST " [" group (ids may contain " [")
+        label, rest = rid.rsplit(" [", 1)
         route = rest.split("]", 1)[0]
         lanes.setdefault(route, label)
     if lane:
@@ -195,7 +196,8 @@ def main():
             if note and not isinstance(note, dict):
                 notes[-1] += f" {note}"
         ag = round(passed / len(probes) * 100)
-        mid = model.split(" [", 1)[0]
+        # RT22: same rsplit contract as the carrier - the tag is the LAST one
+        mid = model.rsplit(" [", 1)[0]
         entry = ledger.setdefault(mid, {"route": route, "ts": time.time()})
         if tools_supported:
             entry["agentic"] = ag
@@ -208,7 +210,24 @@ def main():
         print(f"  {'MEAS' if tools_supported else 'NOSUP'} {route:<12} AG={ag if tools_supported else '—':<3} {' '.join(notes)}")
 
     # atomic write, NO carrier lock: the carrier's save_discovered()
-    # merges disk-first, so a concurrent discovery pass self-heals
+    # merges disk-first, so a concurrent discovery pass self-heals.
+    # RT23 (R7): the T0 snapshot is minutes old by write time - re-read
+    # the ledger and apply ONLY the probe's own fields, so discovery
+    # ts/norm refreshes that happened while the probes ran survive.
+    try:
+        fresh = json.loads(DISCOVERED.read_text())
+    except (OSError, ValueError):
+        fresh = {}
+    if isinstance(fresh, dict):
+        own = ("agentic", "agentic_at", "tools_supported")
+        for mid, entry in ledger.items():
+            f = fresh.setdefault(mid, {})
+            if isinstance(f, dict):
+                f.update({k: v for k, v in entry.items() if k in own})
+                f.setdefault("route", entry.get("route"))
+            else:
+                fresh[mid] = entry        # legacy string form: upgrade
+        ledger = fresh
     tmp = DISCOVERED.with_suffix(".json.tmp")   # Q1: atomic ledger write
     tmp.write_text(json.dumps(ledger, indent=1), encoding="utf-8")
     os.replace(tmp, DISCOVERED)

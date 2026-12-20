@@ -1789,8 +1789,11 @@ class Handler(BaseHTTPRequestHandler):
                 hits["compacted_bytes_saved"] = hits.get("compacted_bytes_saved", 0) + saved
             obj = redact_json(obj, hits)   # redact once, in place
             if isinstance(obj.get("model"), str) and " [" in obj["model"]:
-                # display tag "[route]" served in /v1/models — strip for lookup
-                obj["model"] = obj["model"].split(" [", 1)[0]
+                # display tag "[route]" served in /v1/models — strip for
+                # lookup. RT22 (R6→R7): the tag is the LAST bracket group,
+                # so a hostile upstream id CONTAINING " [" must not break
+                # the round-trip (first-split made such ids unselectable)
+                obj["model"] = obj["model"].rsplit(" [", 1)[0]
             body = json.dumps(obj).encode()
         if body and not carries_canary:
             hit = scan_canaries(body)

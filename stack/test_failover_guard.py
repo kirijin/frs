@@ -345,6 +345,37 @@ with _ctxlib.redirect_stdout(_sink15):
 out["rt15_fwd"] = (_relayed15[0][0] if _relayed15 else None,
                    len(_hits15) - _n)
 
+# RT22: a hostile upstream id containing " [" stays selectable - the
+# roster tag is the LAST bracket group (rsplit), not the first
+rp.CATALOG_MODELS["weird [mid"] = ("lane1", "weird [mid")
+rp.DISCOVERED["weird [mid"] = {"route": "lane1", "ts": 0.0}
+_body22 = json.dumps({"model": "weird [mid [lane1]",
+                      "messages": [{"role": "user", "content": "hi"}]}).encode()
+_h22 = rp.Handler.__new__(rp.Handler)
+_m22 = _email.message.Message()
+_m22["Content-Type"] = "application/json"
+_m22["Content-Length"] = str(len(_body22))
+_h22.headers = _m22
+_h22.rfile = _SpyBody(_body22)
+_h22.path = "/lane1/v1/chat/completions"
+_h22.headers["X-Redir-To"] = _collect15
+_relayed22 = []
+_h22._relay = lambda s, p, hh: _relayed22.append((s, p))
+_sink22 = _io.StringIO()
+with _ctxlib.redirect_stdout(_sink22):
+    _h22._forward("POST")
+out["rt22_label"] = [_relayed22[0][0] if _relayed22 else None]
+out["rt22_rsplit"] = "weird [mid [lane1]".rsplit(" [", 1)[0]
+# discriminator: the audit line names the model the chain actually
+# resolved - the first-split mutant lands on the default chain with
+# model=None yet relays the same 302 from the same lane
+try:
+    _a22 = json.loads(open(os.environ["REDACT_AUDIT"]).read()
+                      .strip().splitlines()[-1])
+    out["rt22_model"] = _a22.get("model")
+except Exception as e:
+    out["rt22_model"] = "audit-read-fail:%s" % type(e).__name__
+
 print(json.dumps(out))
 '''
 
@@ -511,6 +542,11 @@ with tempfile.TemporaryDirectory() as td:
     check("RT15 same-origin target hit once", g["rt15_same_hits"], 1)
     check("RT15 via carrier: 302 surfaces to the client, key stays local",
           g["rt15_fwd"], [302, 0])
+    check("RT22 hostile bracket id stays selectable (tag is the last group)",
+          g["rt22_label"], [302])
+    check("RT22 rsplit keeps the full mid", g["rt22_rsplit"], "weird [mid")
+    check("RT22 chain resolved to the full mid, not the default", 
+          g["rt22_model"], "weird [mid")
 
 if fails:
     print("GUARD FAIL")
