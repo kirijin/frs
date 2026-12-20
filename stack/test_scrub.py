@@ -24,6 +24,8 @@ typed placeholder literals (the tautological-fixture trap).
       turn a shape regex quadratic on the carrier (email measured
       80KB -> 3.4s pre-fix); straddling and overlap-window secrets
       still die
+  RT25 one dotenv dialect: unquoted values drop a ' # comment' tail
+      and surrounding quotes; a quoted value keeps its body verbatim
 
 Runs the module from REDSRC (default the live carrier dir) against
 REDRULES (default REDSRC/rules.json). The pre-swap gate points REDSRC at
@@ -388,6 +390,24 @@ straddle = "q" * (rp.SHAPE_CHUNK - 10) + s1 + "z" * 300
 inside = "q" * (rp.SHAPE_CHUNK + 100) + s2 + "z" * 300
 check("RT20 straddling secret dies", s1 in rt(straddle), False)
 check("RT20 overlap-window secret dies", s2 in rt(inside), False)
+
+# ---- RT25 (red-team R8): one dotenv dialect -------------------------------
+# unquoted values drop a ' # comment' tail and surrounding quotes; a
+# quoted value keeps its body verbatim (a '#' inside quotes is data)
+_denv = pathlib.Path(os.environ["REDACT_FIXDIR"]) / "dialect.env"
+_denv.write_text('A=plain\nB=with # tail\nC="quoted # keep"\nD=sq\'x\'y\n',
+                 encoding="utf-8")
+_saved_denv = rp.DOTENV_PATH
+rp.DOTENV_PATH = _denv
+try:
+    _d = rp.load_dotenv()
+finally:
+    rp.DOTENV_PATH = _saved_denv
+check("RT25 plain value survives", _d.get("A"), "plain")
+check("RT25 unquoted comment tail stripped", _d.get("B"), "with")
+check("RT25 quoted # kept verbatim", _d.get("C"), "quoted # keep")
+check("RT25 single-quote body kept, tail rule still applies", _d.get("D"),
+      "sq'x'y")
 
 print(json.dumps({"fails": fails, "fuzz": len(bad)}))
 '''

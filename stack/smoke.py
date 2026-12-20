@@ -60,7 +60,13 @@ def load_env():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     k, _, v = line.partition("=")
-                    env.setdefault(k.strip(), v.strip())   # first source wins
+                    # RT25: the shared dotenv dialect (see redactproxy)
+                    v = v.strip()
+                    if len(v) >= 2 and v[:1] in ('"', "'") and v[-1:] == v[:1]:
+                        v = v[1:-1]
+                    else:
+                        v = v.split(" #", 1)[0].strip()
+                    env.setdefault(k.strip(), v)   # first source wins
         except OSError:
             pass
     return env
@@ -141,7 +147,8 @@ def main():
                 rid = row.get("id", "")
                 if " [" not in rid:
                     continue
-                label, rest = rid.split(" [", 1)
+                # RT24: the route tag is the LAST " [" group (RT22 contract)
+                label, rest = rid.rsplit(" [", 1)
                 route = rest.split("]", 1)[0]
                 if route not in pins and label:
                     pins[route] = rid
@@ -152,7 +159,8 @@ def main():
     print(f"smoke against {args.proxy} — one model per keyed lane\n")
     for route in sorted(pins):
         label = pins[route]
-        mid = label.split(" [", 1)[0]
+        # RT24: rsplit - ids may contain " ["
+        mid = label.rsplit(" [", 1)[0]
         pat = key_env.get(route, "")
         if not key_present(pat, env):
             skipped += 1

@@ -52,7 +52,13 @@ def load_env():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, _, v = line.partition("=")
-                env.setdefault(k.strip(), v.strip())
+                # RT25: the shared dotenv dialect (see redactproxy)
+                v = v.strip()
+                if len(v) >= 2 and v[:1] in ('"', "'") and v[-1:] == v[:1]:
+                    v = v[1:-1]
+                else:
+                    v = v.split(" #", 1)[0].strip()
+                env.setdefault(k.strip(), v)
     except OSError:
         pass
     return env

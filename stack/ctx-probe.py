@@ -66,7 +66,14 @@ if DOTENV.exists():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, _, v = line.partition("=")
-            DOTENV_MAP.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+            # RT25: the shared dotenv dialect (quoted body verbatim,
+            # unquoted drops the ' # comment' tail and quotes)
+            v = v.strip()
+            if len(v) >= 2 and v[:1] in ('"', "'") and v[-1:] == v[:1]:
+                v = v[1:-1]
+            else:
+                v = v.split(" #", 1)[0].strip()
+            DOTENV_MAP.setdefault(k.strip(), v)
 
 
 def resolve_key(env_name):
@@ -88,6 +95,30 @@ def load_json(p, default):
         return default
 
 
+class _LaneOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """RT27 (R8): the probe sends the REAL lane key direct-to-lane, and
+    bare urlopen re-sends Authorization to ANY redirect target (the R5
+    carrier fix, _LaneOriginRedirect). Same policy here: follow only
+    within the lane's own origin; a cross-origin 3xx surfaces as the
+    terminal error instead of leaking the credential."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            old, new = (urllib.request.urlsplit(req.full_url),
+                        urllib.request.urlsplit(newurl))
+        except ValueError:
+            raise urllib.error.HTTPError(newurl, code, msg, headers, fp)
+        oport = old.port or (443 if old.scheme == "https" else 80)
+        nport = new.port or (443 if new.scheme == "https" else 80)
+        upgrade = (old.scheme, new.scheme) == ("http", "https")
+        if not ((old.hostname or "") == (new.hostname or "")
+                and oport == nport and (old.scheme == new.scheme or upgrade)):
+            raise urllib.error.HTTPError(newurl, code, msg, headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_LaneOriginRedirect())
+
+
 def chat(url, key, model, text, max_tokens=512, timeout=180):
     body = json.dumps({"model": model,
                        "messages": [{"role": "user", "content": text}],
@@ -97,7 +128,7 @@ def chat(url, key, model, text, max_tokens=512, timeout=180):
         "User-Agent": UA, "Content-Type": "application/json",
         **({"Authorization": "Bearer " + key} if key else {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _OPENER.open(req, timeout=timeout) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()[:300]
@@ -290,7 +321,8 @@ def main():
     results = []
     for row in targets:
         label = row["id"]
-        mid = label.split(" [", 1)[0]
+        # RT24: rsplit - the route tag is the LAST " [" group
+        mid = label.rsplit(" [", 1)[0]
         route = label.rsplit(" [", 1)[1].split("]", 1)[0].strip()
         entry = catalog_models.get(mid, {})
         um = entry.get("upstream_model") or mid
@@ -333,7 +365,15 @@ def main():
             else:
                 ent = disc.get(mid)
                 if not isinstance(ent, dict) or ent.get("ctx") != floor:
-                    disc[mid] = {"route": route, "ts": now, "ctx": floor}
+                    # RT26: field-level update - a wholesale replace dropped
+                    # enrichment fields (agentic, norm captures) that the
+                    # carrier's merge would only restore on the next sighting
+                    if not isinstance(ent, dict):
+                        ent = {"route": route}
+                        disc[mid] = ent
+                    ent.setdefault("route", route)
+                    ent["ts"] = now
+                    ent["ctx"] = floor
                     disc_changed = True
                     print(f"  ledger {mid}: ctx={floor}")
         if cat_changed:

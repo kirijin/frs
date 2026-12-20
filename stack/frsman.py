@@ -337,7 +337,17 @@ def cmd_keys(args):
                 if l and not l.startswith("#") and "=" in l:
                     have.add(l.split("=", 1)[0])
         imported = 0
+        # RT28: appending onto a file whose last line lacks a newline glues
+        # the new kv onto it - the imported key is eaten and the last
+        # line's value polluted. Ensure the separator first.
+        needs_nl = False
+        if os.path.isfile(ENVF) and os.path.getsize(ENVF) > 0:
+            with open(ENVF, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                needs_nl = f.read(1) != b"\n"
         with open(ENVF, "a", encoding="utf-8") as out:
+            if needs_nl:
+                out.write("\n")
             for l in open(src, encoding="utf-8", errors="replace"):
                 l = l.strip()
                 if not l or l.startswith("#") or "=" not in l:

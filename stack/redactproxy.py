@@ -418,6 +418,17 @@ def runtime_rules():
             for v, ph in uniq]
 
 
+def _clean_env_value(v):
+    """RT25: one dotenv dialect for every parser in the stack. An
+    UNQUOTED value drops a ' # comment' tail and surrounding quotes; a
+    quoted value keeps its body verbatim (a '#' inside quotes is data,
+    not a comment)."""
+    v = v.strip()
+    if len(v) >= 2 and v[:1] in ('"', "'") and v[-1:] == v[:1]:
+        return v[1:-1]
+    return v.split(" #", 1)[0].strip()
+
+
 def load_dotenv():
     env = {}
     if DOTENV_PATH.exists():
@@ -425,7 +436,7 @@ def load_dotenv():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, _, v = line.partition("=")
-                env.setdefault(k.strip(), v.strip())
+                env.setdefault(k.strip(), _clean_env_value(v))
     return env
 
 
