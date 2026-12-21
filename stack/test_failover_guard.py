@@ -493,7 +493,13 @@ def _client_sse(timeout=15):
 _ssebody = json.dumps({"model": "sse-model", "stream": True,
                        "messages": [{"role": "user", "content": "hi"}]}).encode()
 _t0sse = _time36.monotonic()
-_ssebuf, (_tf, _tl) = _client_sse()
+_cap36 = _io.StringIO()
+with _ctxlib.redirect_stdout(_cap36):
+    _ssebuf, (_tf, _tl) = _client_sse()
+    for _ in range(20):                # the journal line lands in _cap36
+        if "stream ended" in _cap36.getvalue():
+            break
+        time.sleep(0.1)
 _ttft = (_tf - _t0sse) if _tf else None
 _total = (_tl - _t0sse) if _tl else None
 out["rt36_ttft"] = [round(_ttft, 2) if _ttft is not None else None,
@@ -501,6 +507,7 @@ out["rt36_ttft"] = [round(_ttft, 2) if _ttft is not None else None,
 out["rt36_stream_complete"] = (b'"event": 3' in _ssebuf
                                and b"data: [DONE]" in _ssebuf)
 out["rt36_status"] = _ssebuf.split(b"\r\n")[0].decode(errors="replace")
+out["rt36_end_named"] = "stream ended" in _cap36.getvalue()
 # the buffered fallback: a stream=true request answered by a NON-SSE
 # response stays on the buffered path (complete JSON, Content-Length)
 class _NoSse(_BH2):
@@ -527,6 +534,99 @@ _rnosse = _client34(b"POST /nosses/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
 out["rt36_buffered_fallback"] = [
     _rnosse.split(b"\r\n")[0].decode(errors="replace"),
     b"buffered" in _rnosse and b"Content-Length:" in _rnosse]
+
+# RT36b (R15): the stream-END contract. The journal names WHY the stream
+# ended and the audit carries the streamed byte count. Two cases:
+# (a) the client aborts mid-stream - named, and the carrier SURVIVES;
+# (b) the upstream closes early - "[DONE] never sent" is named and
+#     stream_bytes lands in the audit.
+class _SseAbort(_BH2):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for i in range(1, 11):        # enough post-close writes to hit EPIPE
+            ev = ('data: {"tick": %d}\n\n' % i).encode()
+            self.wfile.write(("%x\r\n" % len(ev)).encode() + ev + b"\r\n")
+            self.wfile.flush()
+            time.sleep(0.1)
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+_abortsrv = _TH2(("127.0.0.1", 0), _SseAbort)
+_th2.Thread(target=_abortsrv.serve_forever, daemon=True).start()
+rp.ROUTES["/abort"] = "http://127.0.0.1:%d" % _abortsrv.server_address[1]
+rp.ROUTES["abort"] = rp.ROUTES["/abort"]
+rp.CATALOG_MODELS["abort-model"] = ("abort", "abort-model")
+_abbody = json.dumps({"model": "abort-model", "stream": True,
+                      "messages": [{"role": "user", "content": "hi"}]}).encode()
+_cap = _io.StringIO()
+with _ctxlib.redirect_stdout(_cap):
+    s = _socket.create_connection(("127.0.0.1", _csse_port), timeout=10)
+    s.sendall(b"POST /abort/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+              b"Connection: close\r\nContent-Type: application/json\r\n"
+              b"Content-Length: %d\r\n\r\n%s" % (len(_abbody), _abbody))
+    s.settimeout(5)
+    first = b""
+    try:
+        while b"data:" not in first:
+            d = s.recv(4096)
+            if not d: break
+            first += d
+    except _socket.timeout:
+        pass
+    s.close()                          # the client leaves mid-stream
+    for _ in range(30):                # the journal line lands in _cap
+        if "client disconnected" in _cap.getvalue():
+            break
+        time.sleep(0.1)
+_abort_named = "client disconnected" in _cap.getvalue()
+_alive = _client34(b"GET /v1/models HTTP/1.1\r\nHost: x\r\n"
+                   b"Connection: close\r\n\r\n")
+out["rt36b_abort"] = [_abort_named,
+                      _alive.split(b"\r\n")[0].decode(errors="replace")]
+
+class _SseShort(_BH2):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        ev = b'data: {"partial": true}\n\n'
+        self.wfile.write(("%x\r\n" % len(ev)).encode() + ev + b"\r\n")
+        self.wfile.flush()
+        # NO [DONE], NO terminating chunk: the upstream just closes
+_shortsrv = _TH2(("127.0.0.1", 0), _SseShort)
+_th2.Thread(target=_shortsrv.serve_forever, daemon=True).start()
+rp.ROUTES["/short"] = "http://127.0.0.1:%d" % _shortsrv.server_address[1]
+rp.ROUTES["short"] = rp.ROUTES["/short"]
+rp.CATALOG_MODELS["short-model"] = ("short", "short-model")
+_shbody = json.dumps({"model": "short-model", "stream": True,
+                      "messages": [{"role": "user", "content": "hi"}]}).encode()
+_cap2 = _io.StringIO()
+with _ctxlib.redirect_stdout(_cap2):
+    _shbuf = _client34(b"POST /short/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+                       b"Connection: close\r\nContent-Type: application/json\r\n"
+                       b"Content-Length: %d\r\n\r\n%s" % (len(_shbody), _shbody))
+    for _ in range(20):                # the journal line lands in _cap2
+        if "stream ended" in _cap2.getvalue():
+            break
+        time.sleep(0.1)
+_short_named = ("upstream closed" in _cap2.getvalue()
+                and "[DONE] never sent" in _cap2.getvalue())
+_last_audit = json.loads(open(os.environ["REDACT_AUDIT"]).read()
+                         .strip().splitlines()[-1])
+out["rt36b_short"] = [_short_named,
+                      b"partial" in _shbuf,
+                      _last_audit.get("hits", {}).get("stream_bytes")]
 
 print(json.dumps(out))
 '''
@@ -711,8 +811,20 @@ with tempfile.TemporaryDirectory() as td:
           and g["rt36_ttft"][1] > g["rt36_ttft"][0] + 0.4, True)
     check("RT36 stream arrives complete", g["rt36_stream_complete"], True)
     check("RT36 stream status", g["rt36_status"], "HTTP/1.1 200 OK")
+    check("RT36 stream-end journal line captured",
+          g["rt36_end_named"], True)
     check("RT36 non-SSE stream request stays buffered",
           g["rt36_buffered_fallback"], ["HTTP/1.1 200 OK", True])
+    check("RT36b client abort named in the journal",
+          g["rt36b_abort"][0], True)
+    check("RT36b carrier survives the abort",
+          g["rt36b_abort"][1], "HTTP/1.1 200 OK")
+    check("RT36b upstream-close named ([DONE] never sent)",
+          g["rt36b_short"][0], True)
+    check("RT36b partial stream delivered", g["rt36b_short"][1], True)
+    check("RT36b stream_bytes audited",
+          isinstance(g["rt36b_short"][2], int)
+          and g["rt36b_short"][2] > 0, True)
 
 if fails:
     print("GUARD FAIL")

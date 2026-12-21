@@ -1898,6 +1898,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.close_connection = True
                         self.end_headers()
                         total, stream_cut = 0, False
+                        done_seen, ended = False, "upstream closed"
                         try:
                             while True:
                                 line = resp.readline(65536)
@@ -1909,8 +1910,10 @@ class Handler(BaseHTTPRequestHandler):
                                           f"exceeded {MAX_RESPONSE_BYTES} "
                                           "bytes - stream cut (named "
                                           "over-limit)", flush=True)
-                                    stream_cut = True
+                                    stream_cut, ended = True, "over-limit cut"
                                     break
+                                if b"[DONE]" in line:
+                                    done_seen = True
                                 if not carries_canary:
                                     hit = scan_canaries(line)
                                     if hit:
@@ -1918,12 +1921,22 @@ class Handler(BaseHTTPRequestHandler):
                                                            hit, hits)
                                 self.wfile.write(line)
                                 self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            # the client left mid-stream - the normal abort
+                            # for interactive consumers, not a fault
+                            ended = "client disconnected"
                         except Exception as e:
                             print("redactproxy: stream interrupted after "
                                   f"{total} bytes ({type(e).__name__})",
                                   flush=True)
+                            ended = "interrupted"
                         if stream_cut:
                             hits["stream_over_limit"] = 1
+                        hits["stream_bytes"] = total
+                        print("redactproxy: stream ended (%s%s) after %d "
+                              "bytes" % (ended, "" if done_seen else
+                                         ", [DONE] never sent", total),
+                              flush=True)
                         audit(route + hop_rest, hits, len(b2), status, b2,
                               attempt, model=mid)
                         _passive_verdict(mid, status)   # S3: real traffic = evidence
