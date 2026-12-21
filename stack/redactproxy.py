@@ -1805,7 +1805,7 @@ class Handler(BaseHTTPRequestHandler):
                 # so a hostile upstream id CONTAINING " [" must not break
                 # the round-trip (first-split made such ids unselectable)
                 obj["model"] = obj["model"].rsplit(" [", 1)[0]
-            body = json.dumps(obj).encode()
+            body = json.dumps(obj, ensure_ascii=False).encode()
         if body and not carries_canary:
             hit = scan_canaries(body)
             if hit:
@@ -1853,7 +1853,7 @@ class Handler(BaseHTTPRequestHandler):
             send_obj = dict(obj) if (isinstance(obj, dict) and mid) else None
             if send_obj is not None and um:
                 send_obj["model"] = um
-            b2 = json.dumps(send_obj).encode() if send_obj is not None else body
+            b2 = json.dumps(send_obj, ensure_ascii=False).encode() if send_obj is not None else body
             base = ROUTES.get(route, route)  # name -> target; URLs pass through
             if not base.startswith(("http://", "https://")):
                 # RT33 (R10): a catalog route with no routes.json entry

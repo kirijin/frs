@@ -386,12 +386,14 @@ import socket as _socket
 import threading as _th2
 from http.server import BaseHTTPRequestHandler as _BH2
 from http.server import ThreadingHTTPServer as _TH2
+_up_recv = {"len": 0, "body": b""}
 class _Up(_BH2):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n: self.rfile.read(n)
+        _up_recv["body"] = self.rfile.read(n) if n else b""
+        _up_recv["len"] = len(_up_recv["body"])
         data = b'{"choices":[{"message":{"content":"stub-ok"},"finish_reason":"stop"}]}'
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -628,6 +630,24 @@ out["rt36b_short"] = [_short_named,
                       b"partial" in _shbuf,
                       _last_audit.get("hits", {}).get("stream_bytes")]
 
+# RT37 (R15): the request re-serialization must not expand non-ASCII -
+# json.dumps' default ensure_ascii=True escapes cyrillic to 6-byte
+# \uXXXX sequences (2.82x measured) - a russian-heavy session crossed
+# the upstream's 32MiB cap (the user-visible 413 on compaction). The
+# request path now serializes UTF-8: the upstream receives the body at
+# its original size, cyrillic intact.
+_rutext = "Проверка контекста — сессия с русским текстом и выводами инструмента. " * 2000
+_rubody = json.dumps({"model": "up-model", "stream": False,
+                      "messages": [{"role": "user", "content": _rutext}]},
+                     ensure_ascii=False).encode("utf-8")
+_client34(b"POST /up/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+          b"Connection: close\r\nContent-Type: application/json\r\n"
+          b"Content-Length: %d\r\n\r\n%s" % (len(_rubody), _rubody))
+_ratio = round(_up_recv["len"] / len(_rubody), 2)
+_out_decoded = _up_recv["body"].decode("utf-8", errors="replace")
+out["rt37"] = [_up_recv["len"], len(_rubody), _ratio,
+               "Проверка контекста" in _out_decoded]
+
 print(json.dumps(out))
 '''
 
@@ -825,6 +845,12 @@ with tempfile.TemporaryDirectory() as td:
     check("RT36b stream_bytes audited",
           isinstance(g["rt36b_short"][2], int)
           and g["rt36b_short"][2] > 0, True)
+    # RT37: no non-ASCII expansion - the upstream receives UTF-8 at the
+    # original size (the ensure_ascii mutant expands ~2.8x and is caught
+    # by the ratio bound); the cyrillic content survives the scrub
+    check("RT37 cyrillic body size ratio (no expansion)",
+          g["rt37"][2] < 1.5, True)
+    check("RT37 cyrillic content survives", g["rt37"][3], True)
 
 if fails:
     print("GUARD FAIL")
