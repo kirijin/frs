@@ -76,14 +76,20 @@ identity, the roster carries hoppers — `256K-hopper`, `1M-hopper`,
 
 Every `/v1/models` row also carries a chat-level **availability**
 verdict — `ok`, `dead`, or `unknown` — plus `last_checked`. A prober
-asks each model's own lane for a 1-token completion on a rotating
-cadence. The cycle is one model per lane, so free-tier rate limits
-stay intact. `200` = ok. An explicit `404/410` = dead. Anything transient
+asks each model's own lane for a small-budget completion (capped at
+16 tokens — some lanes enforce that minimum) on a rotating cadence.
+The cycle is one model per lane, so free-tier rate limits
+stay intact. The cadence adapts: re-checks double their wait when a
+position keeps failing, and a lane's `Retry-After` is honored.
+`200` = ok. An explicit `404/410` = dead. Anything transient
 (`429`/`5xx`/network) = unknown — a rate limit is never a verdict on a
 model. Two consecutive dead verdicts remove the position from the
 roster and the failover pool. A later live answer restores it. Dead
 positions never vanish silently — the removal is logged, and the
-`availability` field is what your picker sees before you pick.
+`availability` field is what your picker sees before you pick. When a
+lane reports token usage, the carrier logs it to the audit trail and
+rolls it up per lane per day (`token_ledger.json`). This is
+measurement only — never enforced against a request.
 
 <details>
 <summary><strong>Supported clients</strong> — the installer registers itself into every one it detects. <code>frs agents scan</code> shows the live matrix</summary>
