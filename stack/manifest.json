@@ -6,6 +6,7 @@
   "test_compaction.py",
   "test_agents.py",
   "test_scrub.py",
+  "test_token_economy.py",
   "test_manifest.py"
  ],
  "runtime_files": [
@@ -23,6 +24,7 @@
   "test_compaction.py",
   "test_agents.py",
   "test_scrub.py",
+  "test_token_economy.py",
   "test_manifest.py"
  ],
  "templates": [

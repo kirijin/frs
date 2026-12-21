@@ -42,13 +42,16 @@ counts, request sha256 (of the scrubbed body actually sent), response status.
 Never the content itself. (R5: exact-rule hit NAMES are hashed — the ledger
 never carries the identity value it redacted. Upstream redirects are
 followed only within the lane's own origin; a cross-origin 3xx surfaces to
-the client and the credentials stay on this side.)
+the client and the credentials stay on this side. R18: the upstream `usage`
+object is recorded when the lane reports one, and rolled up per lane per
+day into the token ledger — accounting only, never enforced against the
+request.)
 
 Env:
   REDACT_UPSTREAM            default upstream (no /prefix path)
   REDACT_LISTEN              default 127.0.0.1:8130
   REDACT_RULES / REDACT_CATALOG / REDACT_ROUTES / REDACT_DOTENV
-  REDACT_AUDIT / REDACT_DISCOVERED
+  REDACT_AUDIT / REDACT_DISCOVERED / REDACT_TOKEN_LEDGER
   REDACT_HEALTH_INTERVAL     default 60
   REDACT_DISCOVER_INTERVAL   default 1800
   REDACT_DISCOVER_TTL        default 604800 (7 days)
@@ -67,6 +70,20 @@ Env:
   REDACT_PRUNE_MISSES        default 2 (consecutive successful listing passes
                              without a model before it auto-prunes from the
                              roster; fetch errors never count as misses)
+  REDACT_PROBE_MAX_TOKENS    default 16 (chat-probe output budget: a 1-token
+                             probe false-400s on lanes enforcing a minimum
+                             output budget - the LiteLLM health-check
+                             finding; billed on generated tokens, EOS stops
+                             early, so the real cost stays 1-3 tokens)
+  REDACT_UNKNOWN_CAP         default 7200 (cap of the escalating unknown
+                             re-check gate)
+  REDACT_RETRY_AFTER_CAP     default 7200 (probe Retry-After honor cap)
+  REDACT_UNPRUNE_RECHECK     default 1800 (recovery-probe base for pruned
+                             positions; doubles per failed attempt)
+  REDACT_UNPRUNE_CAP         default 21600 (recovery-probe cap)
+  REDACT_USAGE_PARSE_LIMIT   default 1048576 (usage parse skipped above this
+                             response size - accounting must not tax the
+                             request path)
 """
 
 import hashlib
@@ -93,6 +110,9 @@ KEYSHAPES_PATH = Path(os.environ.get("REDACT_KEY_SHAPES",
                                      RULES_PATH.parent / "key_shapes.json"))
 CANARIES_PATH = Path(os.environ.get("REDACT_CANARIES", HERE / "canaries.json"))
 AUDIT_PATH = Path(os.environ.get("REDACT_AUDIT", HERE / "redact_audit.jsonl"))
+# R18 (token economy): the day-keyed per-lane token rollup (the audit
+# ledger holds the per-request history; this is the today view).
+TOKEN_LEDGER = Path(os.environ.get("REDACT_TOKEN_LEDGER", HERE / "token_ledger.json"))
 ROUTES_PATH = Path(os.environ.get("REDACT_ROUTES", HERE / "routes.json"))
 CATALOG_PATH = Path(os.environ.get("REDACT_CATALOG", HERE / "catalog.json"))
 DOTENV_PATH = Path(os.environ.get("REDACT_DOTENV", Path.home() / ".hermes/.env"))
@@ -600,6 +620,9 @@ EMERGENCY_MIN = 32768
 EMERGENCY_HEAD = 16384
 EMERGENCY_TAIL = 4096
 EMERGENCY_KEEP_TAIL = 1
+# R18: usage parse skipped above this response size (accounting must not
+# tax the request path; the SSE scan is size-free).
+USAGE_PARSE_LIMIT = _env_int("REDACT_USAGE_PARSE_LIMIT", 1 << 20)
 
 
 def _shape_subn(rx, rep, text):
@@ -956,6 +979,26 @@ LANE_SUSPEND_S = _env_int("REDACT_LANE_SUSPEND_S", 900)
 # a moment. Re-verify soon (30 min) instead of letting the annotation sit
 # unknown for the full 6h TTL.
 REACH_UNKNOWN_RECHECK = _env_int("REDACT_REACH_UNKNOWN_RECHECK", 1800)
+# R18 (token economy): the unknown band escalates like the dead band - a
+# position that stays non-verifiable (rate-limited, permanently-400ing,
+# lane outage) settles instead of re-probing every 30 minutes forever.
+REACH_UNKNOWN_CAP = _env_int("REDACT_REACH_UNKNOWN_CAP", 7200)
+# R18: the probe output budget. A 1-token probe false-400s on lanes that
+# enforce a minimum output budget (the LiteLLM health-check finding,
+# 2026-03: OpenAI GPT-5 family enforces min 16 for max_completion_tokens).
+# Billed on GENERATED tokens - the model stops at EOS after 1-3 tokens, so
+# the real cost stays ~1-3 output tokens per probe.
+PROBE_MAX_TOKENS = _env_int("REDACT_PROBE_MAX_TOKENS", 16)
+# R18: when a probe (or a passive request) gets a Retry-After, the NEXT
+# re-check waits for it (capped) - probing a rate-limited lane burns
+# request quota and can keep the limit window hot.
+RETRY_AFTER_CAP = _env_int("REDACT_RETRY_AFTER_CAP", 7200)
+# R18: pruned positions get one recovery probe per cycle today - with a
+# dozen corpses that is MORE probes than active dead-suspects spend under
+# the S2 cap. The recovery path escalates the same way: base 30 min,
+# doubling per failed attempt, capped at 6h.
+REACH_UNPRUNE_RECHECK = _env_int("REDACT_REACH_UNPRUNE_RECHECK", 1800)
+REACH_UNPRUNE_CAP = _env_int("REDACT_REACH_UNPRUNE_CAP", 6 * 3600)
 
 
 def load_reach():
@@ -983,23 +1026,57 @@ def save_reach():
         os.replace(tmp, REACH_PATH)
 
 
+def _probe_body(um_or_mid):
+    """The probe payload: nonce for uniqueness (S8), the small output
+    budget floor for lanes enforcing a minimum (R18). Pure function of
+    its argument plus the nonce - testable without network."""
+    return json.dumps({"model": um_or_mid, "max_tokens": PROBE_MAX_TOKENS,
+                       "messages": [{"role": "user",
+                                     "content": "OK %s" % secrets.token_hex(3)}]}).encode()
+
+
+def _retry_after_s(headers):
+    """Retry-After -> seconds (int form; the HTTP-date form too), capped
+    by RETRY_AFTER_CAP. None when absent or unsensible. Accounting and
+    pacing only - never raises into the probe path."""
+    try:
+        v = headers.get("Retry-After")
+    except Exception:
+        return None
+    if not v:
+        return None
+    try:
+        return max(0, min(int(str(v).strip()), RETRY_AFTER_CAP))
+    except (ValueError, TypeError):
+        pass
+    try:
+        import email.utils
+        from datetime import datetime, timezone
+        dt = email.utils.parsedate_to_datetime(str(v).strip())
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        return max(0, min(int(delta), RETRY_AFTER_CAP))
+    except Exception:
+        return None
+
+
 def _probe_model_chat(mid):
-    """A minimal 1-token chat request direct to the model's own lane
-    (no failover - the verdict is about THIS model on ITS lane).
-    Returns the HTTP code, 0 on a transport error."""
+    """A minimal chat request direct to the model's own lane (no failover
+    - the verdict is about THIS model on ITS lane).
+    Returns (HTTP code, retry_after_seconds|None), (0, None) on transport
+    error, (None, None) when the position has no route."""
     route_um = CATALOG_MODELS.get(mid)
     if not route_um:
-        return None
+        return None, None
     route, um = route_um
     if route not in ROUTES or route == "hop":
-        return None
+        return None, None
     base = ROUTES[route]
     # S8: nonce the content — identical payloads are a bot fingerprint AND
     # get edge-cached (the pollinations trap served a cached 200 for a
     # model that 400s), so a nonce makes every probe unique.
-    body = json.dumps({"model": um or mid, "max_tokens": 1,
-                       "messages": [{"role": "user",
-                                     "content": "Reply OK %s" % secrets.token_hex(3)}]}).encode()
+    body = _probe_body(um or mid)
     # one URL-shape authority: _hop_rest strips the client's /v1 exactly
     # for the lanes that serve the API without it
     req = urllib.request.Request(base.rstrip("/") + _hop_rest(route, "/v1/chat/completions"),
@@ -1011,11 +1088,11 @@ def _probe_model_chat(mid):
         req.add_header("Authorization", "Bearer " + key)
     try:
         with _OPENER.open(req, timeout=25) as r:
-            return r.status
+            return r.status, _retry_after_s(r.headers)
     except urllib.error.HTTPError as e:
-        return e.code
+        return e.code, _retry_after_s(e.headers)
     except Exception:
-        return 0
+        return 0, None
 
 
 def _dead_gate(streak):
@@ -1025,6 +1102,24 @@ def _dead_gate(streak):
     recover to fast probing, corpses settle into an hourly confirmation."""
     over = max(0, streak - REACH_DEAD_STREAK)
     return min(REACH_DEAD_RECHECK * (2 ** over), 3600)
+
+
+def _unknown_gate(streak):
+    """R18: the same escalation shape for the UNKNOWN band (429/5xx/
+    transport/permanent-400). Each consecutive non-verifying check doubles
+    the wait from the 30-min base, capped. A 200 or a real verdict resets
+    the streak; a position that cannot be verified settles instead of
+    re-probing every 30 minutes forever."""
+    if streak <= 1:
+        return REACH_UNKNOWN_RECHECK
+    return min(REACH_UNKNOWN_RECHECK * (2 ** (streak - 1)), REACH_UNKNOWN_CAP)
+
+
+def _unprune_gate(n):
+    """R18: recovery-probe cadence for PRUNED positions. They are out of
+    service - the base is 30 min, doubling per failed attempt, capped at
+    6h (a corpse gets ~4 confirmation probes a day instead of ~110)."""
+    return min(REACH_UNPRUNE_RECHECK * (2 ** n), REACH_UNPRUNE_CAP)
 
 
 def _passive_verdict(mid, code):
@@ -1046,9 +1141,13 @@ def _passive_verdict(mid, code):
         save_reach()
 
 
-def _apply_reach_verdict(mid, code):
+def _apply_reach_verdict(mid, code, ra_until=None):
     """Record the verdict, prune on a dead streak, un-prune on a live one.
-    Returns True when the prune state changed (caller persists + audits)."""
+    R18: also books the unknown escalation streak (reset by any real
+    verdict, grown by every non-verifying one) and an optional
+    Retry-After cool-down (recorded only for non-200s - a 200 IS the
+    lane speaking). Returns True when the prune state changed (caller
+    persists + audits)."""
     with _REACH_LOCK:
         prev = REACH_STATE.get(mid, {})
         if code == 200:
@@ -1057,8 +1156,18 @@ def _apply_reach_verdict(mid, code):
             ok, streak = False, prev.get("dead_streak", 0) + 1
         else:
             ok, streak = None, prev.get("dead_streak", 0)
-        REACH_STATE[mid] = {"ok": ok, "code": code, "ts": time.time(),
-                            "dead_streak": streak}
+        entry = {"ok": ok, "code": code, "ts": time.time(),
+                 "dead_streak": streak,
+                 "unk_streak": prev.get("unk_streak", 0) + (1 if ok is None else 0),
+                 "unprune_n": prev.get("unprune_n", 0)}
+        if ok is True:
+            entry["unk_streak"] = 0
+            entry["unprune_n"] = 0
+        elif ok is False:
+            entry["unk_streak"] = 0
+        if ra_until and ok is not True:
+            entry["ra_until"] = ra_until
+        REACH_STATE[mid] = entry
     changed = False
     with _DISCOVER_LOCK:
         st = PRUNE_STATE.setdefault("models", {}).setdefault(mid, {})
@@ -1110,15 +1219,17 @@ def _reach_cycle():
         dead_suspect = entry.get("dead_streak", 0) > 0
         if not dead_suspect and not _lane_up(route):
             continue          # the lane is down - the lane health owns that verdict
+        if now < entry.get("ra_until", 0):
+            continue          # R18: the lane advertised a cool-down - respect it
         if dead_suspect:
             gate = _dead_gate(entry.get("dead_streak", 0))
         elif entry.get("ok") is None and entry.get("ts", 0):
-            gate = REACH_UNKNOWN_RECHECK   # S1: the middle band re-verifies soon
+            gate = _unknown_gate(entry.get("unk_streak", 0))   # S1, escalating (R18)
         else:
             gate = REACH_TTL
         if now - entry.get("ts", 0) < gate:
             continue          # the verdict is fresh (the dead re-verify faster)
-        code = _probe_model_chat(mid)
+        code, ra = _probe_model_chat(mid)
         if code is None:
             continue
         if code == 0:
@@ -1130,7 +1241,8 @@ def _reach_cycle():
             LANE_SUSPEND.pop(route, None)   # the lane answered - clear it
         lanes_this_cycle.add(route)
         probed += 1
-        if _apply_reach_verdict(mid, code):
+        ra_until = (time.time() + ra) if (ra and code in (429, 503)) else None
+        if _apply_reach_verdict(mid, code, ra_until=ra_until):
             # the reach events go to the journal, not the request-audit
             # ledger (audit() is the request path: upstream_path, hits,
             # req_len, status - a wrong-shape call here killed this
@@ -1138,18 +1250,30 @@ def _reach_cycle():
             print(f"redactproxy: reach pruned {mid!r} (chat {code}, "
                   f"streak {REACH_DEAD_STREAK})", flush=True)
     # the stale-position recovery: one pruned model per cycle, stalest
-    # verdict first; a chat 200 un-prunes (the model came back)
+    # verdict first; a chat 200 un-prunes (the model came back).
+    # R18: the recovery probe is GATED (the _unprune_gate escalation) -
+    # out-of-service positions stop probing every cycle.
     pruned = sorted(m for m in PRUNED_ACTIVE if m in CATALOG_MODELS)
     if pruned:
         pruned.sort(key=lambda m: REACH_STATE.get(m, {}).get("ts", 0))
         mid = pruned[0]
+        entry = REACH_STATE.get(mid, {})
         route, _um = CATALOG_MODELS[mid]
         if route in ROUTES and _lane_up(route):
-            code = _probe_model_chat(mid)
-            if code is not None and _apply_reach_verdict(mid, code):
-                save_reach()
-                print(f"redactproxy: reach unpruned {mid!r} "
-                      f"(chat {code} - live again)", flush=True)
+            if time.time() - entry.get("ts", 0) >= _unprune_gate(entry.get("unprune_n", 0)):
+                code, ra = _probe_model_chat(mid)
+                if code is not None:
+                    ra_until = (time.time() + ra) if (ra and code in (429, 503)) else None
+                    _apply_reach_verdict(mid, code, ra_until=ra_until)
+                    if code != 200:
+                        with _REACH_LOCK:
+                            cur = REACH_STATE.get(mid)
+                            if cur is not None:
+                                cur["unprune_n"] = entry.get("unprune_n", 0) + 1
+                    else:
+                        print(f"redactproxy: reach unpruned {mid!r} "
+                              f"(chat {code} - live again)", flush=True)
+                    save_reach()
     if probed:
         save_reach()
 
@@ -1655,11 +1779,13 @@ def redact_json(obj, hits, key=None):
     return obj
 
 
-def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model=""):
+def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model="", usage=None):
     """One JSONL line per ATTEMPT: ts, route+path, attempt index, rule hit
     counts, sha256 of the scrubbed body actually sent, response status,
     the model id (the per-model latency forensics). Never the content
-    itself. Rotation + write under one lock (B3)."""
+    itself. (R18: the upstream `usage` object rides the line when the
+    lane reports one, and rolls up into the per-day per-lane token
+    ledger.) Rotation + write under one lock (B3)."""
     try:
         with _AUDIT_LOCK:
             if AUDIT_PATH.exists() and AUDIT_PATH.stat().st_size > 512 * 1024:
@@ -1668,10 +1794,82 @@ def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model=""):
                    "upstream": upstream_path, "attempt": attempt, "hits": hits,
                    "req_bytes": req_len, "status": status, "model": model,
                    "body_sha256": hashlib.sha256(body).hexdigest()}
+            if usage:
+                rec["usage"] = usage
             with open(AUDIT_PATH, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            if usage:
+                _ledger_add(upstream_path, usage)
     except OSError:
         pass  # audit is best-effort; never break the request
+
+
+def _clean_usage(u):
+    """Int-valued fields of an upstream usage object only (bool is an int
+    subclass - excluded; nested detail dicts dropped). None when nothing
+    usable survives: a usage row must always be real numbers."""
+    if not isinstance(u, dict):
+        return None
+    out = {k: v for k, v in u.items()
+           if isinstance(v, int) and not isinstance(v, bool)}
+    return out or None
+
+
+def _usage_of(payload):
+    """Best-effort usage extraction from a non-stream JSON response body.
+    None on garbage, oversize (USAGE_PARSE_LIMIT - accounting must not
+    tax the request path) or anything unexpected. Never raises."""
+    if not payload or len(payload) > USAGE_PARSE_LIMIT:
+        return None
+    try:
+        return _clean_usage(json.loads(payload).get("usage"))
+    except Exception:
+        return None
+
+
+def _usage_from_line(line):
+    """SSE variant: one data: line -> usage dict. Per the OpenAI spec the
+    usage chunk arrives last and only with stream_options.include_usage;
+    non-conforming lanes may always send it - last one wins. [DONE] and
+    non-JSON lines yield None. Never raises."""
+    try:
+        s = line.decode("utf-8", errors="ignore").strip()
+        if s.startswith("data:"):
+            s = s[5:].strip()
+        if not s or s == "[DONE]":
+            return None
+        return _clean_usage(json.loads(s).get("usage"))
+    except Exception:
+        return None
+
+
+def _ledger_add(upstream_path, usage):
+    """The shrewdness meter: a day-keyed per-lane token rollup written
+    under the audit lock right after the audit line. Atomic replace,
+    best-effort. Today only - history lives in the audit ledger."""
+    try:
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        data = {"day": day, "lanes": {}}
+        try:
+            with open(TOKEN_LEDGER, encoding="utf-8") as f:
+                raw = json.load(f)
+            if (isinstance(raw, dict) and raw.get("day") == day
+                    and isinstance(raw.get("lanes"), dict)):
+                data["lanes"] = raw["lanes"]
+        except (OSError, ValueError):
+            pass
+        lane = str(upstream_path).lstrip("/").split("/", 1)[0] or "default"
+        agg = data["lanes"].setdefault(
+            lane, {"prompt": 0, "completion": 0, "requests": 0})
+        agg["prompt"] += int(usage.get("prompt_tokens", 0) or 0)
+        agg["completion"] += int(usage.get("completion_tokens", 0) or 0)
+        agg["requests"] += 1
+        tmp = TOKEN_LEDGER.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, TOKEN_LEDGER)
+    except OSError:
+        pass
 
 
 # RT15 (R5 2026-12-20): urllib follows redirects and RE-SENDS the
@@ -1997,6 +2195,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.close_connection = True
                         self.end_headers()
                         total, stream_cut = 0, False
+                        su = None   # R18: the SSE usage chunk (last one wins)
                         done_seen, ended = False, "upstream closed"
                         try:
                             while True:
@@ -2011,6 +2210,10 @@ class Handler(BaseHTTPRequestHandler):
                                           "over-limit)", flush=True)
                                     stream_cut, ended = True, "over-limit cut"
                                     break
+                                if b'"usage"' in line:
+                                    u2 = _usage_from_line(line)
+                                    if u2:
+                                        su = u2
                                 if b"[DONE]" in line:
                                     done_seen = True
                                 if not carries_canary:
@@ -2037,7 +2240,7 @@ class Handler(BaseHTTPRequestHandler):
                                          ", [DONE] never sent", total),
                               flush=True)
                         audit(route + hop_rest, hits, len(b2), status, b2,
-                              attempt, model=mid)
+                              attempt, model=mid, usage=su)
                         _passive_verdict(mid, status)   # S3: real traffic = evidence
                         last_status, last_err = status, None
                         return   # the stream is committed - no failover
@@ -2065,7 +2268,8 @@ class Handler(BaseHTTPRequestHandler):
                         # that the answering model is not the requested one
                         rhdrs["X-Redact-Failover"] = f"{_safe_mid(primary_mid)} -> {_safe_mid(mid or route)}"
                     self._relay(status, payload, _scrub_relay_headers(rhdrs))
-                    audit(route + hop_rest, hits, len(b2), status, b2, attempt, model=mid)
+                    audit(route + hop_rest, hits, len(b2), status, b2,
+                          attempt, model=mid, usage=_usage_of(payload))
                     _passive_verdict(mid, status)   # S3: real traffic = free evidence
                     last_status, last_err = status, None
                     break

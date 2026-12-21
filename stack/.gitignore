@@ -1,4 +1,5 @@
 .compact-fixtures/
+.token-fixtures/
 canaries.json
 .compact_runner.py
 .manifest-mutant/
