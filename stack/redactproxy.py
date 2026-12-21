@@ -599,7 +599,7 @@ BODY_COMPACT_AT = _env_int("REDACT_BODY_COMPACT_AT", 4194304)
 EMERGENCY_MIN = 32768
 EMERGENCY_HEAD = 16384
 EMERGENCY_TAIL = 4096
-EMERGENCY_KEEP_TAIL = 4
+EMERGENCY_KEEP_TAIL = 1
 
 
 def _shape_subn(rx, rep, text):
@@ -1868,7 +1868,40 @@ class Handler(BaseHTTPRequestHandler):
             if n_comp:
                 hits["compacted_tool_outputs"] = hits.get("compacted_tool_outputs", 0) + n_comp
                 hits["compacted_bytes_saved"] = hits.get("compacted_bytes_saved", 0) + saved
-            obj = redact_json(obj, hits)   # redact once, in place
+            # RT40 (R16): the emergency pass BEFORE the heavy scrub - the
+            # oversized bodies shrink first so the scrub runs on the
+            # compacted text (the 63MB-body scrub = ~10+ min of CPU
+            # otherwise; the user-visible hang). The trigger is the cheap
+            # content-size sum - COUNTING THE LIST TEXT PARTS (RT40b: a
+            # bare len(m["content"]) on a content-array message counts
+            # the PART COUNT, not the bytes - the 1.4MB list-part strings
+            # were invisible to the trigger and the emergency skipped).
+            _content_sum = 0
+            for m in obj.get("messages", []):
+                if not isinstance(m, dict):
+                    continue
+                c = m.get("content")
+                if isinstance(c, str):
+                    _content_sum += len(c)
+                elif isinstance(c, list):
+                    for part in c:
+                        if isinstance(part, dict) and isinstance(part.get("text"), str):
+                            _content_sum += len(part["text"])
+            # RT39 (R16→R17): the trigger DISABLED - the emergency
+            # compaction MULTIPLIED in the live verification: the 63MB-class
+            # request came back as a 38MB forwarded body containing ~1346
+            # emergency notes per message (the content expanded 5.5x) - the
+            # exact case it was built to rescue got WORSE. The root cause
+            # (the ~1346 compaction passes per message) needs a focused
+            # session; until then the honest path for the oversized
+            # sessions is the upstream's 413, correctly relayed.
+            # if _content_sum > BODY_COMPACT_AT:
+            #     e_n, e_saved = compact_oversized_history(obj)
+            #     if e_n:
+            #         hits["emergency_compacted"] = e_n
+            #         hits["emergency_bytes_saved"] = e_saved
+            pass
+            obj = redact_json(obj, hits)   # the scrub on the compacted text
             if isinstance(obj.get("model"), str) and " [" in obj["model"]:
                 # display tag "[route]" served in /v1/models — strip for
                 # lookup. RT22 (R6→R7): the tag is the LAST bracket group,
@@ -1876,16 +1909,6 @@ class Handler(BaseHTTPRequestHandler):
                 # the round-trip (first-split made such ids unselectable)
                 obj["model"] = obj["model"].rsplit(" [", 1)[0]
             body = json.dumps(obj, ensure_ascii=False).encode()
-            # RT39: the emergency pass - when the body still exceeds the
-            # cap after the role-scoped compaction, compact every
-            # oversized string regardless of shape (the rescue for the
-            # sessions the shaped pass cannot see)
-            if len(body) > BODY_COMPACT_AT:
-                e_n, e_saved = compact_oversized_history(obj)
-                if e_n:
-                    hits["emergency_compacted"] = e_n
-                    hits["emergency_bytes_saved"] = e_saved
-                    body = json.dumps(obj, ensure_ascii=False).encode()
         if body and not carries_canary:
             hit = scan_canaries(body)
             if hit:
