@@ -80,7 +80,7 @@ asks each model's own lane for a small-budget completion (capped at
 16 tokens — some lanes enforce that minimum) on a rotating cadence.
 The cycle is one model per lane, so free-tier rate limits
 stay intact. The cadence adapts: re-checks double their wait when a
-position keeps failing, and a lane's `Retry-After` is honored.
+position keeps failing, and the prober honors the lane's `Retry-After`.
 `200` = ok. An explicit `404/410` = dead. Anything transient
 (`429`/`5xx`/network) = unknown — a rate limit is never a verdict on a
 model. Two consecutive dead verdicts remove the position from the
@@ -123,7 +123,7 @@ uninstall` removes every block it wrote.
 ## Companion widget
 
 [quwi](https://github.com/[NAME]/quwi) — a quota widget for KDE
-Plasma, Quickshell, Waybar, GNOME Shell and Noctalia. It shows the
+Plasma, Quickshell, Waybar, GNOME Shell, Noctalia and Omarchy. It shows the
 remaining quotas for the providers frs routes to, right on your desktop
 panel.
 
@@ -153,7 +153,7 @@ drifts (a marker file when headless).
 > first install — later fetches refuse a different key. The gates run
 > before anything activates. That is the trust model, stated plainly.
 > Stated exception: the **Windows** installer (`frs-win.ps1`) has no
-> gpg on a stock Windows box — it fetches the pinned tag over TLS and
+> gpg on a stock Windows box. It fetches the pinned tag over TLS and
 > verifies the gsb download's SHA256, but does not verify the tag
 > signature. `frsman update` on Windows behaves the same (named skip).
 > Linux and macOS fetches verify signatures on install AND update.
