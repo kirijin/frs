@@ -92,6 +92,41 @@ n3, s3 = rp.compact_tool_history(obj3)
 out["idempotent_n"] = n3
 # scrub still applies to the compacted head (home-path placeholder)
 out["home"] = rp.HOME
+
+# RT39 (R16): the shape-agnostic emergency compaction
+big_user = "X" * 300000
+big_asst = "A" * 250000
+obj39 = {"model": "x", "messages": [
+    {"role": "system", "content": "S" * 50000},                 # the system: exempt
+    {"role": "user", "content": big_user},                      # compacted
+    {"role": "tool", "content": "T" * 300000},                  # compacted
+    {"role": "assistant", "content": big_asst},                 # compacted
+    {"role": "user", "content": [{"type": "text", "text": "T" * 280000}]},  # the list: compacted
+    {"role": "user", "content": "tail 1"},
+    {"role": "assistant", "content": "tail 2"},
+    {"role": "user", "content": "tail 3"},
+    {"role": "assistant", "content": "tail 4"},                 # the last 4: exempt
+]}
+e_n, e_saved = rp.compact_oversized_history(obj39)
+m39 = obj39["messages"]
+out["rt39"] = {
+    "e_n": e_n, "e_saved": e_saved,
+    "system_intact": m39[0]["content"] == "S" * 50000,
+    "user_compacted": len(m39[1]["content"]) < 40000
+                      and "emergency compaction" in m39[1]["content"],
+    "asst_compacted": len(m39[3]["content"]) < 40000,
+    "list_compacted": len(m39[4]["content"][0]["text"]) < 40000,
+    "tail_intact": [m39[5]["content"], m39[6]["content"],
+                    m39[7]["content"], m39[8]["content"]]
+                   == ["tail 1", "tail 2", "tail 3", "tail 4"],
+}
+e_n2, _ = rp.compact_oversized_history(obj39)
+out["rt39"]["idempotent"] = e_n2 == 0
+obj_small = {"model": "x", "messages": [{"role": "user", "content": "x" * 100000}]}
+e_n3, _ = rp.compact_oversized_history(obj_small)
+out["rt39"]["small_untouched"] = (e_n3 == 0
+                                  and len(obj_small["messages"][0]["content"]) == 100000)
+
 json.dump(out, sys.stdout)
 '''
 
@@ -150,6 +185,17 @@ check("C3 user untouched", g["user_untouched"], True)
 check("marker present", g["marker_in"], True)
 check("C5 idempotent across turns", g["idempotent_n"], 0)
 check("head shortened to <= head+tail+marker", g["first_len"] <= 4096 + 2048 + 160, True)
+
+# RT39: the shape-agnostic emergency compaction
+r39 = g.get("rt39", {})
+check("RT39 emergency compaction ran", r39.get("e_n"), 4)
+check("RT39 system exempt", r39.get("system_intact"), True)
+check("RT39 user compacted", r39.get("user_compacted"), True)
+check("RT39 assistant compacted", r39.get("asst_compacted"), True)
+check("RT39 list-content compacted", r39.get("list_compacted"), True)
+check("RT39 last 4 exempt", r39.get("tail_intact"), True)
+check("RT39 idempotent", r39.get("idempotent"), True)
+check("RT39 below-MIN untouched", r39.get("small_untouched"), True)
 
 # C7: threshold=0 disables
 g2 = run_case(str(fdir), extra_env={"REDACT_COMPACT_THRESHOLD": "0"})

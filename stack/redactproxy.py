@@ -590,6 +590,16 @@ COMPACT_TAIL = _env_int("REDACT_COMPACT_TAIL", 2048)
 # credential values are far shorter.
 SHAPE_CHUNK = _env_int("REDACT_SHAPE_CHUNK", 4096)
 SHAPE_OVERLAP = 1024
+# RT39 (R16): the emergency compaction - when the serialized request
+# body still exceeds BODY_COMPACT_AT after the role-scoped pass, every
+# message (except the system role and the last KEEP_TAIL) has its
+# oversized string contents compacted head+tail regardless of shape.
+# The rescue for the sessions the shaped pass cannot see.
+BODY_COMPACT_AT = _env_int("REDACT_BODY_COMPACT_AT", 4194304)
+EMERGENCY_MIN = 32768
+EMERGENCY_HEAD = 16384
+EMERGENCY_TAIL = 4096
+EMERGENCY_KEEP_TAIL = 4
 
 
 def _shape_subn(rx, rep, text):
@@ -1447,6 +1457,50 @@ def compact_tool_history(obj):
     return n_comp, saved
 
 
+def compact_oversized_history(obj):
+    """RT39 (R16): the shape-agnostic emergency compaction. The role-
+    scoped pass above covers the OpenAI tool wire; a user session rode
+    63MB of long opaque runs in shapes it never touches (the content
+    arrays, the non-tool roles) and bricked: every request - including
+    the compaction retry - exceeded the upstream's 32MiB cap. When the
+    serialized body still exceeds BODY_COMPACT_AT after the shaped pass,
+    this walks EVERY message except the system role and the last
+    KEEP_TAIL messages and compacts any string content over
+    EMERGENCY_MIN - head+tail, the same deterministic stub style.
+    Returns (messages_compacted, bytes_saved)."""
+    msgs = obj.get("messages") if isinstance(obj, dict) else None
+    if not isinstance(msgs, list):
+        return 0, 0
+    n, saved = 0, 0
+    for i, m in enumerate(msgs):
+        if not isinstance(m, dict) or m.get("role") == "system":
+            continue
+        if i >= len(msgs) - EMERGENCY_KEEP_TAIL:
+            continue   # the live tail stays whole
+        c = m.get("content")
+        if isinstance(c, str) and len(c) > EMERGENCY_MIN:
+            skip = len(c) - EMERGENCY_HEAD - EMERGENCY_TAIL
+            if skip > 0:
+                m["content"] = (c[:EMERGENCY_HEAD]
+                    + f"\n[... {skip} characters elided by emergency compaction (oversized request) ...]\n"
+                    + c[-EMERGENCY_TAIL:])
+                n += 1
+                saved += skip
+        elif isinstance(c, list):
+            for part in c:
+                if (isinstance(part, dict) and isinstance(part.get("text"), str)
+                        and len(part["text"]) > EMERGENCY_MIN):
+                    t = part["text"]
+                    skip = len(t) - EMERGENCY_HEAD - EMERGENCY_TAIL
+                    if skip > 0:
+                        part["text"] = (t[:EMERGENCY_HEAD]
+                            + f"\n[... {skip} characters elided by emergency compaction (oversized request) ...]\n"
+                            + t[-EMERGENCY_TAIL:])
+                        n += 1
+                        saved += skip
+    return n, saved
+
+
 def _request_tokens(obj):
     """Conservative prompt-size estimate: the JSON chars / 3 overestimates
     on dense ASCII and underestimates on CJK — the fail-safe direction is
@@ -1822,6 +1876,16 @@ class Handler(BaseHTTPRequestHandler):
                 # the round-trip (first-split made such ids unselectable)
                 obj["model"] = obj["model"].rsplit(" [", 1)[0]
             body = json.dumps(obj, ensure_ascii=False).encode()
+            # RT39: the emergency pass - when the body still exceeds the
+            # cap after the role-scoped compaction, compact every
+            # oversized string regardless of shape (the rescue for the
+            # sessions the shaped pass cannot see)
+            if len(body) > BODY_COMPACT_AT:
+                e_n, e_saved = compact_oversized_history(obj)
+                if e_n:
+                    hits["emergency_compacted"] = e_n
+                    hits["emergency_bytes_saved"] = e_saved
+                    body = json.dumps(obj, ensure_ascii=False).encode()
         if body and not carries_canary:
             hit = scan_canaries(body)
             if hit:
