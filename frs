@@ -1162,6 +1162,7 @@ cmd_install() {
   fi
   fetch_stack
   env_init
+  [ -n "$RESOLVED_SHA" ] || RESOLVED_SHA="$REF"   # R15: the honest fallback (M8) - a ref-fetch
   [ -n "$RESOLVED_SHA" ] && state_set '["resolved_commit"]' "\"$RESOLVED_SHA\"" || true
   # fresh install: the canonical env starts empty — import keys from the
   # generic env locations once (API-ish keys only, sources never modified)
@@ -1633,6 +1634,15 @@ cmd_update() { # apply updates to policy subjects; --force re-stages the carrier
   esac
   case " $updated " in *" opencode "*) done_txt+="The OpenCode bridge was updated — all tests passed. ";; esac
   case " $updated " in *" gsb "*) done_txt+="The Gemini bridge was updated. ";; esac
+  case " $updated " in
+    *" carrier "*)
+      # R15: stamp the resolved-commit with the REF name - the honest
+      # fallback (M8, the fetches are ref-named not SHAs). Without it the
+      # stamp stayed at the install-era value and every future update
+      # re-ran the full flow instead of short-circuiting.
+      state_set '["resolved_commit"]' "\"$REF\""
+      ;;
+  esac
   case " $failed " in
     *" carrier "*) done_txt+="The AI proxy update FAILED — its previous version is still running. " ;;
   esac
