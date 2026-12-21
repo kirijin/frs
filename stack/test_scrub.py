@@ -391,6 +391,22 @@ inside = "q" * (rp.SHAPE_CHUNK + 100) + s2 + "z" * 300
 check("RT20 straddling secret dies", s1 in rt(straddle), False)
 check("RT20 overlap-window secret dies", s2 in rt(inside), False)
 
+# ---- RT40b (R17): the chunked scan is byte-identical when no shape matches -
+# the pre-fix no-match window emitted the full chunk+overlap while advancing
+# only the chunk, duplicating every 1024-char overlap: a plain 9KB string
+# scrubbed to 4.3MB and every >4KB request was corrupted at each 4096
+# boundary whenever any shape didn't match. The contract: the scan never
+# changes byte-identity on its own - only matches do.
+plain20 = ("word " * 4000)[:-1]
+check("RT40b no-match multi-window byte-identical", rt(plain20), plain20)
+_secret = "tail-sk-" + alnum(24, 21)
+mixed = ("q" * 5000) + " " + ("w" * 6000) + " " + _secret + " end"
+out40 = rt(mixed)
+check("RT40b mixed multi-window: secret dies, bulk tokenized, no dup slices",
+      out40.endswith("tail-sk-[REDACTED] end")
+      and "q" * 40 not in out40 and "w" * 40 not in out40
+      and len(out40) < len(mixed), True)
+
 # ---- RT25 (red-team R8): one dotenv dialect -------------------------------
 # unquoted values drop a ' # comment' tail and surrounding quotes; a
 # quoted value keeps its body verbatim (a '#' inside quotes is data)

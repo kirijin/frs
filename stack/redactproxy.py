@@ -629,7 +629,7 @@ def _shape_subn(rx, rep, text):
             pieces.append(rep(m) if callable(rep) else m.expand(rep))
             idx = m.end()
             cnt += 1
-        pieces.append(seg[idx:cut if broke else len(seg)])
+        pieces.append(seg[idx:cut])
         out.append("".join(pieces))
         n_total += cnt
         pos += max(idx, cut)
@@ -1887,20 +1887,16 @@ class Handler(BaseHTTPRequestHandler):
                     for part in c:
                         if isinstance(part, dict) and isinstance(part.get("text"), str):
                             _content_sum += len(part["text"])
-            # RT39 (R16→R17): the trigger DISABLED - the emergency
-            # compaction MULTIPLIED in the live verification: the 63MB-class
-            # request came back as a 38MB forwarded body containing ~1346
-            # emergency notes per message (the content expanded 5.5x) - the
-            # exact case it was built to rescue got WORSE. The root cause
-            # (the ~1346 compaction passes per message) needs a focused
-            # session; until then the honest path for the oversized
-            # sessions is the upstream's 413, correctly relayed.
-            # if _content_sum > BODY_COMPACT_AT:
-            #     e_n, e_saved = compact_oversized_history(obj)
-            #     if e_n:
-            #         hits["emergency_compacted"] = e_n
-            #         hits["emergency_bytes_saved"] = e_saved
-            pass
+            # RT39 (R17): re-enabled AFTER the RT40b scrub fix - the
+            # measured multiplication (the 38MB forwarded body, ~1346
+            # notes per message) was the scrub's overlap duplication, not
+            # the compaction; with the scan byte-faithful the compacted
+            # stubs survive (the measured 5.4MB -> 69KB flow, 3 notes).
+            if _content_sum > BODY_COMPACT_AT:
+                e_n, e_saved = compact_oversized_history(obj)
+                if e_n:
+                    hits["emergency_compacted"] = e_n
+                    hits["emergency_bytes_saved"] = e_saved
             obj = redact_json(obj, hits)   # the scrub on the compacted text
             if isinstance(obj.get("model"), str) and " [" in obj["model"]:
                 # display tag "[route]" served in /v1/models — strip for
