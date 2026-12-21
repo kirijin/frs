@@ -434,6 +434,100 @@ _r34b = _client34(b"DELETE /up/v1/models/x HTTP/1.1\r\nHost: x\r\n"
 out["rt34_err"] = [_r34b.split(b"\r\n")[0].decode(errors="replace"),
                    b"conflict-xyz" in _r34b]
 
+# RT36 (R14): SSE passthrough. A stub upstream sends three SSE events
+# with 0.4s sleeps between them; a real client through the REAL
+# CarrierServer must see the first event at ~t0 (TTFT) and the full
+# stream by ~t0+0.9 - under the buffered pre-R14 code TTFT == total.
+import time as _time36
+class _Sse(_BH2):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for i in range(1, 4):
+            ev = ('data: {"event": %d}\n\n' % i).encode()
+            self.wfile.write(("%x\r\n" % len(ev)).encode() + ev + b"\r\n")
+            self.wfile.flush()
+            if i < 3:
+                time.sleep(0.4)
+        done = b"data: [DONE]\n\n"
+        self.wfile.write(("%x\r\n" % len(done)).encode() + done + b"\r\n")
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+_ssesrv = _TH2(("127.0.0.1", 0), _Sse)
+_th2.Thread(target=_ssesrv.serve_forever, daemon=True).start()
+_sse_port = _ssesrv.server_address[1]
+rp.ROUTES["/sse"] = "http://127.0.0.1:%d" % _sse_port
+rp.ROUTES["sse"] = "http://127.0.0.1:%d" % _sse_port
+rp.CATALOG_MODELS["sse-model"] = ("sse", "sse-model")
+_csse = rp.CarrierServer(("127.0.0.1", 0), rp.Handler)
+_th2.Thread(target=_csse.serve_forever, daemon=True).start()
+_csse_port = _csse.server_address[1]
+def _client_sse(timeout=15):
+    s = _socket.create_connection(("127.0.0.1", _csse_port), timeout=timeout)
+    s.sendall(b"POST /sse/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+              b"Connection: close\r\nContent-Type: application/json\r\n"
+              b"Content-Length: %d\r\n\r\n%s"
+              % (len(_ssebody), _ssebody))
+    s.settimeout(timeout)
+    events, t_first, t_last = [], None, None
+    buf = b""
+    try:
+        while True:
+            d = s.recv(65536)
+            if not d: break
+            now = _time36.monotonic()
+            if t_first is None and (b"event" in d or b"data:" in d):
+                t_first = now
+            t_last = now
+            buf += d
+    except _socket.timeout:
+        pass
+    s.close()
+    return buf, (t_first, t_last)
+_ssebody = json.dumps({"model": "sse-model", "stream": True,
+                       "messages": [{"role": "user", "content": "hi"}]}).encode()
+_t0sse = _time36.monotonic()
+_ssebuf, (_tf, _tl) = _client_sse()
+_ttft = (_tf - _t0sse) if _tf else None
+_total = (_tl - _t0sse) if _tl else None
+out["rt36_ttft"] = [round(_ttft, 2) if _ttft is not None else None,
+                    round(_total, 2) if _total is not None else None]
+out["rt36_stream_complete"] = (b'"event": 3' in _ssebuf
+                               and b"data: [DONE]" in _ssebuf)
+out["rt36_status"] = _ssebuf.split(b"\r\n")[0].decode(errors="replace")
+# the buffered fallback: a stream=true request answered by a NON-SSE
+# response stays on the buffered path (complete JSON, Content-Length)
+class _NoSse(_BH2):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        data = b'{"choices":[{"message":{"content":"buffered"},"finish_reason":"stop"}]}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+_nossesrv = _TH2(("127.0.0.1", 0), _NoSse)
+_th2.Thread(target=_nossesrv.serve_forever, daemon=True).start()
+rp.ROUTES["/nosses"] = "http://127.0.0.1:%d" % _nossesrv.server_address[1]
+rp.ROUTES["nosses"] = rp.ROUTES["/nosses"]
+rp.CATALOG_MODELS["nosse-model"] = ("nosses", "nosse-model")
+_nbody = json.dumps({"model": "nosse-model", "stream": True,
+                     "messages": [{"role": "user", "content": "hi"}]}).encode()
+_rnosse = _client34(b"POST /nosses/v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+                    b"Connection: close\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: %d\r\n\r\n%s" % (len(_nbody), _nbody))
+out["rt36_buffered_fallback"] = [
+    _rnosse.split(b"\r\n")[0].decode(errors="replace"),
+    b"buffered" in _rnosse and b"Content-Length:" in _rnosse]
+
 print(json.dumps(out))
 '''
 
@@ -609,6 +703,16 @@ with tempfile.TemporaryDirectory() as td:
           g["rt34_200"], ["HTTP/1.1 200 OK", True])
     check("RT34 forwarded error arrives with its body (real relay)",
           g["rt34_err"], ["HTTP/1.1 409 Conflict", True])
+    # RT36: the SSE passthrough - TTFT is the first upstream event, not
+    # the total; the stream arrives complete; a non-SSE answer to a
+    # stream request stays on the buffered path
+    check("RT36 SSE TTFT passthrough", g["rt36_ttft"][0] is not None
+          and g["rt36_ttft"][0] < 0.3
+          and g["rt36_ttft"][1] > g["rt36_ttft"][0] + 0.4, True)
+    check("RT36 stream arrives complete", g["rt36_stream_complete"], True)
+    check("RT36 stream status", g["rt36_status"], "HTTP/1.1 200 OK")
+    check("RT36 non-SSE stream request stays buffered",
+          g["rt36_buffered_fallback"], ["HTTP/1.1 200 OK", True])
 
 if fails:
     print("GUARD FAIL")

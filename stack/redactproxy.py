@@ -1872,6 +1872,63 @@ class Handler(BaseHTTPRequestHandler):
                 for k, v in _outbound_headers(self.headers.items(), route, mid):
                     req.add_header(k, v)
                 with _OPENER.open(req, timeout=300) as resp:
+                    status = resp.status
+                    ctype = resp.headers.get("Content-Type", "")
+                    if (isinstance(obj, dict) and obj.get("stream") is True
+                            and "event-stream" in ctype):
+                        # RT36 (R14): SSE passthrough - stream the upstream
+                        # events as they arrive. stream=true TTFT becomes
+                        # the first upstream event instead of the full
+                        # response. Lines are read whole (SSE events are
+                        # \n-delimited) so the canary scan never straddles
+                        # a boundary. No Content-Length: the response is
+                        # close-delimited. Once the stream starts, its fate
+                        # is sealed - a mid-stream upstream failure
+                        # truncates (named), never fails over (the client
+                        # already holds the headers).
+                        rhdrs = dict(resp.headers)
+                        if attempt > 1 and primary_mid:
+                            rhdrs["X-Redact-Failover"] = f"{_safe_mid(primary_mid)} -> {_safe_mid(mid or route)}"
+                        self.send_response(status)
+                        for k, v in _scrub_relay_headers(rhdrs):
+                            if k.lower() in HOP_HEADERS or k.lower() == "content-encoding":
+                                continue
+                            self.send_header(k, v)
+                        self.send_header("Connection", "close")
+                        self.close_connection = True
+                        self.end_headers()
+                        total, stream_cut = 0, False
+                        try:
+                            while True:
+                                line = resp.readline(65536)
+                                if not line:
+                                    break
+                                total += len(line)
+                                if total > MAX_RESPONSE_BYTES:
+                                    print("redactproxy: streamed response "
+                                          f"exceeded {MAX_RESPONSE_BYTES} "
+                                          "bytes - stream cut (named "
+                                          "over-limit)", flush=True)
+                                    stream_cut = True
+                                    break
+                                if not carries_canary:
+                                    hit = scan_canaries(line)
+                                    if hit:
+                                        _record_canary_hit("response", route,
+                                                           hit, hits)
+                                self.wfile.write(line)
+                                self.wfile.flush()
+                        except Exception as e:
+                            print("redactproxy: stream interrupted after "
+                                  f"{total} bytes ({type(e).__name__})",
+                                  flush=True)
+                        if stream_cut:
+                            hits["stream_over_limit"] = 1
+                        audit(route + hop_rest, hits, len(b2), status, b2,
+                              attempt, model=mid)
+                        _passive_verdict(mid, status)   # S3: real traffic = evidence
+                        last_status, last_err = status, None
+                        return   # the stream is committed - no failover
                     payload = resp.read(MAX_RESPONSE_BYTES + 1)
                     if len(payload) > MAX_RESPONSE_BYTES:
                         print("redactproxy: lane response exceeded "
