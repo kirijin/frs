@@ -553,16 +553,32 @@ def resolve_key_env(env_name, dotenv):
 # real 40960). Real windows come from catalog pins, discovery capture, or
 # ctx-probe.py measurement; /v1/models rows carry ctx_source to tell them
 # apart. Override only with evidence.
-DEFAULT_CTX = int(os.environ.get("REDACT_DEFAULT_CTX", "32768"))
+def _env_int(name, default):
+    """RT38 (R16): a garbage env value must not kill the carrier at boot -
+    the F1 class (the corrupt-file boot-kill was fixed; the corrupt-ENV
+    was not). A valid integer is honored (any value, including 0 or
+    negative - the operator's explicit choice); anything else falls back
+    to the default with a named journal line."""
+    raw = os.environ.get(name, "")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        if raw:
+            print("redactproxy: %s=%r is not an integer - using the "
+                  "default %s" % (name, raw, default), flush=True)
+        return default
+
+
+DEFAULT_CTX = _env_int("REDACT_DEFAULT_CTX", 32768)
 # Headroom compaction (the RTK class, custom-built): large tool outputs in
 # the request HISTORY collapse to head+tail with an elision marker. The
 # LAST tool message is exempt (the model reads the newest output in full).
 # Deterministic (same content -> same stub) so upstream prompt caching
 # stays valid; recall = the agent re-running the command, which also
 # sidesteps the reacquisition trap from our agent-token-reducers study.
-COMPACT_THRESHOLD = int(os.environ.get("REDACT_COMPACT_THRESHOLD", "16384"))
-COMPACT_HEAD = int(os.environ.get("REDACT_COMPACT_HEAD", "4096"))
-COMPACT_TAIL = int(os.environ.get("REDACT_COMPACT_TAIL", "2048"))
+COMPACT_THRESHOLD = _env_int("REDACT_COMPACT_THRESHOLD", 16384)
+COMPACT_HEAD = _env_int("REDACT_COMPACT_HEAD", 4096)
+COMPACT_TAIL = _env_int("REDACT_COMPACT_TAIL", 2048)
 # RT20 (R6 2026-12-20): a shape regex with unbounded quantifiers is
 # quadratic on hostile text - measured: the email shape takes 3.4s on
 # 80KB of class-character filler and grows with the square, so a
@@ -572,7 +588,7 @@ COMPACT_TAIL = int(os.environ.get("REDACT_COMPACT_TAIL", "2048"))
 # the next window. Deterministic: same text -> same windows -> same
 # output. Matches longer than chunk+overlap are not guaranteed - real
 # credential values are far shorter.
-SHAPE_CHUNK = int(os.environ.get("REDACT_SHAPE_CHUNK", "4096"))
+SHAPE_CHUNK = _env_int("REDACT_SHAPE_CHUNK", 4096)
 SHAPE_OVERLAP = 1024
 
 
@@ -716,11 +732,11 @@ HOPPER_FLOORS = {"256K-hopper": 262144, "1M-hopper": 1048576}
 HOPPERS = tuple(HOPPER_FLOORS) + ("loose-hopper",)
 apply_catalog(CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER,
               CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS)
-HEALTH_INTERVAL = int(os.environ.get("REDACT_HEALTH_INTERVAL", "60"))
-DISCOVER_INTERVAL = int(os.environ.get("REDACT_DISCOVER_INTERVAL", "1800"))
-DISCOVER_TTL = int(os.environ.get("REDACT_DISCOVER_TTL", "604800"))
-UNHEALTHY_RETRY = int(os.environ.get("REDACT_UNHEALTHY_RETRY", "15"))
-CHAIN_DEADLINE = int(os.environ.get("REDACT_CHAIN_DEADLINE", "360"))
+HEALTH_INTERVAL = _env_int("REDACT_HEALTH_INTERVAL", 60)
+DISCOVER_INTERVAL = _env_int("REDACT_DISCOVER_INTERVAL", 1800)
+DISCOVER_TTL = _env_int("REDACT_DISCOVER_TTL", 604800)
+UNHEALTHY_RETRY = _env_int("REDACT_UNHEALTHY_RETRY", 15)
+CHAIN_DEADLINE = _env_int("REDACT_CHAIN_DEADLINE", 360)
 # 413 deliberately absent: a too-large payload cannot shrink by hopping to
 # another lane — it joins 400/422 in the "payload bugs never fail over" family.
 FAILOVER_STATUSES = {401, 403, 408, 429, 500, 502, 503, 504}
@@ -734,17 +750,17 @@ FAILOVER_STATUSES = {401, 403, 408, 429, 500, 502, 503, 504}
 # rendering and stops serving (a pruned primary answers a local 404 — it
 # never hops, because its lane cannot serve it anyway). Only successful
 # listings count; a fetch error is no evidence and never prunes.
-PRUNE_MISS_LIMIT = int(os.environ.get("REDACT_PRUNE_MISSES", "2"))
+PRUNE_MISS_LIMIT = _env_int("REDACT_PRUNE_MISSES", 2)
 # upstream response caps: a hostile or broken lane must not be able to
 # OOM the carrier through an unbounded read() (2026-12-15 BMad audit T3).
 # 64MB covers any legitimate completion; error bodies are capped tighter.
-MAX_RESPONSE_BYTES = int(os.environ.get("REDACT_MAX_RESPONSE", "67108864"))
+MAX_RESPONSE_BYTES = _env_int("REDACT_MAX_RESPONSE", 67108864)
 MAX_ERROR_BYTES = 1 << 20
 # RT13 (R4 2026-12-20): the CLIENT body read had no cap — the T3 audit
 # bounded the upstream read but not the client side. rfile.read(-1)
 # (a negative Content-Length) reads until EOF and a huge positive length
 # reads GBs into RAM; a drive-by page can reach loopback (the RT1 class).
-MAX_REQUEST_BYTES = int(os.environ.get("REDACT_MAX_REQUEST", "67108864"))
+MAX_REQUEST_BYTES = _env_int("REDACT_MAX_REQUEST", 67108864)
 PRUNE_STATE_PATH = Path(os.environ.get("REDACT_PRUNE_STATE",
                                        HERE / "prune_state.json"))
 PRUNED_ACTIVE = set()   # mids currently suppressed (rebuilt atomically on save)
@@ -910,14 +926,14 @@ def prune_route(route, raw_ids, row_count):
 # verdict on the model. One model per lane per cycle respects the
 # tightest free-lane rate limits.
 REACH_PATH = Path(os.environ.get("REDACT_REACH", HERE / "reach.json"))
-REACH_TTL = int(os.environ.get("REDACT_REACH_TTL", str(6 * 3600)))
-REACH_BATCH = int(os.environ.get("REDACT_REACH_BATCH", "6"))
+REACH_TTL = _env_int("REDACT_REACH_TTL", 6 * 3600)
+REACH_BATCH = _env_int("REDACT_REACH_BATCH", 6)
 # consecutive 404/410 chat verdicts before the position is pruned from the
 # fleet (the same conservatism as the listing-based PRUNE_MISS_LIMIT)
-REACH_DEAD_STREAK = int(os.environ.get("REDACT_REACH_DEAD_STREAK", "2"))
+REACH_DEAD_STREAK = _env_int("REDACT_REACH_DEAD_STREAK", 2)
 # a model with a dead streak re-verifies on this cadence so the prune fires
 # in minutes, not after a full REACH_TTL of waiting for staleness
-REACH_DEAD_RECHECK = int(os.environ.get("REDACT_REACH_DEAD_RECHECK", "300"))
+REACH_DEAD_RECHECK = _env_int("REDACT_REACH_DEAD_RECHECK", 300)
 REACH_STATE = {}            # mid -> {"ok": bool|None, "code": int, "ts": float}
 _REACH_LOCK = threading.Lock()
 # S4: a transport-level failure (code 0: timeout/reset/refused) means the
@@ -925,11 +941,11 @@ _REACH_LOCK = threading.Lock()
 # Suspend the lane's model probes for a cooldown; any later success clears
 # it. In-memory on purpose: a restart re-probes anyway.
 LANE_SUSPEND = {}           # route -> until_ts (monotonic-style: time.time based)
-LANE_SUSPEND_S = int(os.environ.get("REDACT_LANE_SUSPEND_S", "900"))
+LANE_SUSPEND_S = _env_int("REDACT_LANE_SUSPEND_S", 900)
 # S1: a transient/unknown verdict is the middle band - the lane was having
 # a moment. Re-verify soon (30 min) instead of letting the annotation sit
 # unknown for the full 6h TTL.
-REACH_UNKNOWN_RECHECK = int(os.environ.get("REDACT_REACH_UNKNOWN_RECHECK", "1800"))
+REACH_UNKNOWN_RECHECK = _env_int("REDACT_REACH_UNKNOWN_RECHECK", 1800)
 
 
 def load_reach():
@@ -1394,7 +1410,7 @@ def union_models_response():
         if entry.get("trains") is not None:
             row["may_train_on_prompts"] = entry["trains"]
         data.append(row)
-    return json.dumps({"object": "list", "data": data}).encode()
+    return json.dumps({"object": "list", "data": data}, ensure_ascii=False).encode()
 
 
 def compact_tool_history(obj):
@@ -1599,7 +1615,7 @@ def audit(upstream_path, hits, req_len, status, body=b"", attempt=1, model=""):
                    "req_bytes": req_len, "status": status, "model": model,
                    "body_sha256": hashlib.sha256(body).hexdigest()}
             with open(AUDIT_PATH, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec) + "\n")
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except OSError:
         pass  # audit is best-effort; never break the request
 
@@ -1707,7 +1723,7 @@ class Handler(BaseHTTPRequestHandler):
     # The timeout binds reads on the CLIENT socket only; the upstream
     # call blocks in urlopen, not on this socket, so a long completion
     # is unaffected.
-    timeout = int(os.environ.get("REDACT_CLIENT_TIMEOUT", "75"))
+    timeout = _env_int("REDACT_CLIENT_TIMEOUT", 75)
 
     def log_message(self, fmt, *args):  # silence default stderr logging
         pass
@@ -1819,7 +1835,7 @@ class Handler(BaseHTTPRequestHandler):
                     "redactproxy: model '" + primary_mid + "' was auto-pruned"
                     " — its lane no longer lists it. Re-pick a model from"
                     " /v1/models.",
-                    "type": "redactproxy_pruned_model"}}).encode()
+                    "type": "redactproxy_pruned_model"}}, ensure_ascii=False).encode()
             self._relay(404, msg, {"Content-Type": "application/json"})
             audit("pruned:" + primary_mid, {"pruned": 1}, 0, 404)
             return
@@ -2005,7 +2021,8 @@ class Handler(BaseHTTPRequestHandler):
                         f"its providers right now (last: {last_status} "
                         f"{last_err}). Pick a different model from /v1/models "
                         f"or retry in a few minutes.",
-                        "type": "redactproxy_upstream_error"}}).encode()
+                        "type": "redactproxy_upstream_error"}},
+                        ensure_ascii=False).encode()
             else:
                 msg = json.dumps({"error": {"message":
                         f"redactproxy: all {len(chain)} failover lanes exhausted "

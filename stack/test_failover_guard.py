@@ -383,6 +383,7 @@ except Exception as e:
 # bare). A forwarded 200 must arrive complete and parseable; a
 # forwarded error must arrive with its body.
 import socket as _socket
+import subprocess as _subprocess
 import threading as _th2
 from http.server import BaseHTTPRequestHandler as _BH2
 from http.server import ThreadingHTTPServer as _TH2
@@ -648,6 +649,30 @@ _out_decoded = _up_recv["body"].decode("utf-8", errors="replace")
 out["rt37"] = [_up_recv["len"], len(_rubody), _ratio,
                "Проверка контекста" in _out_decoded]
 
+# RT38 (R16): a garbage env value must not kill the carrier at boot -
+# the F1 class (the corrupt-ENV boot-kill). The boot with the plausible
+# operator typo survives, names the rejection, and applies the default.
+_bootenv = dict(os.environ)
+_bootenv["REDACT_MAX_REQUEST"] = "64MB"    # the plausible typo: a unit suffix
+_boot = _subprocess.run([sys.executable, "-c",
+    "import sys, os; sys.path.insert(0, os.environ['REDSRC']);"
+    "import redactproxy as rp; print(rp.MAX_REQUEST_BYTES)"],
+    capture_output=True, text=True, env=_bootenv, timeout=120)
+_boot_out = _boot.stdout.strip().splitlines()
+out["rt38_boot"] = [_boot.returncode,
+                    any("is not an integer" in l for l in _boot_out),
+                    _boot_out[-1] if _boot_out else ""]
+
+# RT37b: the client-facing roster carries UTF-8 ids (the consistency
+# sweep - the escaped \\uXXXX form would be invisible garbage to any
+# client that displays raw bytes)
+_cyr_id = "модель-кириллица"
+rp.CATALOG_MODELS[_cyr_id] = ("sse", _cyr_id)
+_roster = _client34(b"GET /v1/models HTTP/1.1\r\nHost: x\r\n"
+                    b"Connection: close\r\n\r\n")
+out["rt37b_roster"] = [_cyr_id.encode("utf-8") in _roster,
+                       b"\\u043c" not in _roster]
+
 print(json.dumps(out))
 '''
 
@@ -851,6 +876,12 @@ with tempfile.TemporaryDirectory() as td:
     check("RT37 cyrillic body size ratio (no expansion)",
           g["rt37"][2] < 1.5, True)
     check("RT37 cyrillic content survives", g["rt37"][3], True)
+    check("RT38 garbage env boot survives", g["rt38_boot"][0], 0)
+    check("RT38 garbage env rejection named in the journal",
+          g["rt38_boot"][1], True)
+    check("RT38 default applied", g["rt38_boot"][2], "67108864")
+    check("RT37b roster carries UTF-8 ids", g["rt37b_roster"][0], True)
+    check("RT37b roster carries no \\u escapes", g["rt37b_roster"][1], True)
 
 if fails:
     print("GUARD FAIL")
