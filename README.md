@@ -89,7 +89,12 @@ positions never vanish silently — the removal is logged, and the
 `availability` field is what your picker sees before you pick. When a
 lane reports token usage, the carrier logs it to the audit trail and
 rolls it up per lane per day (`token_ledger.json`). This is
-measurement only — never enforced against a request.
+measurement only — never enforced against a request. Rows whose lane
+has a published data policy also carry `may_train_on_prompts`. Send
+`X-FRS-Privacy: 1` to filter the failover chain to lanes whose
+published policy says no-training — fail-closed: lanes without a
+published policy are excluded, and a request with no no-train provider
+answers a named 502.
 
 <details>
 <summary><strong>Supported clients</strong> — the installer registers itself into every one it detects. <code>frs agents scan</code> shows the live matrix</summary>

@@ -120,7 +120,7 @@ foreach ($f in @('frsman.py','frs-notify.ps1','test_ordering.py','test_failover_
 # leave the previous version live, not the failing one)
 $carrierSrc = Join-Path $stage 'stack\redactproxy.py'
 if (Test-Path $carrierSrc) { Copy-Item $carrierSrc (Join-Path $Root 'redactproxy.py.new') -Force }
-foreach ($f in @('catalog.json','routes.json','rules.json','key_shapes.json')) {
+foreach ($f in @('catalog.json','routes.json','rules.json','key_shapes.json','policy.json')) {
   $src = Join-Path $stage "stack\templates\$f"
   $dst = Join-Path $Root $f
   if ((Test-Path $src) -and (-not (Test-Path $dst))) { Copy-Item $src $dst }   # virgin-only: never clobber live configs

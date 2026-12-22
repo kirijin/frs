@@ -1,0 +1,30 @@
+{
+ "_doc": "Lane-level prompt-training policies with provenance. The carrier merges these into /v1/models rows (may_train_on_prompts) and into the X-FRS-Privacy chain filter. Only lanes with a PUBLISHED provider policy belong here. Lanes absent from this file are 'unknown' and are EXCLUDED from privacy-filtered chains (fail-closed: an unverified lane must not silently receive flagged traffic). The catalog's per-entry trains field overrides a lane value when present.",
+ "lanes": {
+  "gemini": {
+   "trains": true,
+   "source": "ai.google.dev/gemini-api/terms (Unpaid Services section, effective 2026-03-23)",
+   "verified": "primary source read 2026-12-22; free tier may train AND human reviewers may read prompts outside the EEA/CH/UK"
+  },
+  "groq": {
+   "trains": false,
+   "source": "2026-10-18 data-terms survey (verbatim provider quotes)",
+   "verified": "secondary snippet 2026-12-22; primary = Groq Services Agreement / Data Processing Addendum (not fetched in-session)"
+  },
+  "cerebras": {
+   "trains": false,
+   "source": "2026-10-18 data-terms survey (verbatim provider quotes)",
+   "verified": "secondary snippet 2026-12-22"
+  },
+  "nim": {
+   "trains": false,
+   "source": "2026-10-18 data-terms survey (NVIDIA trial terms: content not stored or used after each session)",
+   "verified": "secondary snippet 2026-12-22"
+  },
+  "cfai": {
+   "trains": false,
+   "source": "2026-10-18 data-terms survey (Cloudflare Workers AI)",
+   "verified": "secondary snippet 2026-12-22"
+  }
+ }
+}

@@ -70,6 +70,15 @@ Env:
   REDACT_PRUNE_MISSES        default 2 (consecutive successful listing passes
                              without a model before it auto-prunes from the
                              roster; fetch errors never count as misses)
+  REDACT_POLICY              lane-level data-policy file (default
+                             policy.json in the carrier dir): the
+                             provider's published prompt-training stance
+                             with provenance, merged into
+                             may_train_on_prompts and the privacy filter
+  REDACT_PRIVACY_TIER        default 1 — the X-FRS-Privacy client header
+                             filters the failover chain to no-train
+                             lanes (fail-closed: unverified lanes are
+                             excluded); 0 = the header is ignored
   REDACT_PROBE_MAX_TOKENS    default 16 (chat-probe output budget: a 1-token
                              probe false-400s on lanes enforcing a minimum
                              output budget - the LiteLLM health-check
@@ -109,6 +118,46 @@ RULES_PATH = Path(os.environ.get("REDACT_RULES", HERE / "rules.json"))
 KEYSHAPES_PATH = Path(os.environ.get("REDACT_KEY_SHAPES",
                                      RULES_PATH.parent / "key_shapes.json"))
 CANARIES_PATH = Path(os.environ.get("REDACT_CANARIES", HERE / "canaries.json"))
+POLICY_PATH = Path(os.environ.get("REDACT_POLICY", HERE / "policy.json"))
+
+
+# R19 (CGV plan Task 1.1): lane-level data policies — the provider's
+# published prompt-training stance with provenance. The catalog's
+# per-entry `trains` field overrides when present; the lane policy fills
+# the rest (discovered models carry no policy data of their own).
+# Fail-closed by design: a lane with no published policy is "unknown"
+# and is EXCLUDED from privacy-filtered chains.
+POLICY = {}
+
+
+def load_policy():
+    """(lanes_dict, error) from POLICY_PATH. Only lanes with a boolean
+    `trains` value are kept. Never raises: a corrupt file degrades to
+    the error string (startup -> empty policies; SIGHUP -> previous
+    policies kept, named)."""
+    if not POLICY_PATH.exists():
+        return {}, None
+    try:
+        with open(POLICY_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        return {}, str(e)
+    lanes = raw.get("lanes") if isinstance(raw, dict) else None
+    if not isinstance(lanes, dict):
+        return {}, "policy.json: no 'lanes' object"
+    out = {}
+    for lane, entry in lanes.items():
+        if isinstance(entry, dict) and isinstance(entry.get("trains"), bool):
+            out[str(lane)] = entry
+    return out, None
+
+
+def _lane_trains(route):
+    """True / False / None (unknown) — the lane's published training
+    stance. The catalog's per-entry `trains` wins when present."""
+    route = (route or "").lstrip("/")
+    entry = POLICY.get(route)
+    return entry.get("trains") if isinstance(entry, dict) else None
 AUDIT_PATH = Path(os.environ.get("REDACT_AUDIT", HERE / "redact_audit.jsonl"))
 # R18 (token economy): the day-keyed per-lane token rollup (the audit
 # ledger holds the per-request history; this is the today view).
@@ -263,14 +312,21 @@ def reload_config():
     configuration stays active and the error is named. Entity maps are
     NOT touched, so numbered placeholders survive a reload."""
     global EXACT, SHAPES, KEY_SHAPES, ROUTES, CATALOG_MODELS, ROUTE_KEYS, \
-        DISCOVER_ROUTES, DISCOVER_FILTER, CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS
+        DISCOVER_ROUTES, DISCOVER_FILTER, CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS, \
+        POLICY
     try:
         new_routes = load_routes()
         new_exact, new_shapes = build_rules()
         (new_models, new_keys, new_dr, new_df, new_ctx,
          new_si, new_sp) = load_catalog()
+        new_policy, policy_err = load_policy()
     except Exception as e:
         return False, str(e)
+    if policy_err:
+        # fail-closed: a corrupt policy file keeps the previous policies
+        # (named) — a broken data-policy file must not silently widen the
+        # privacy filter's lane set mid-flight.
+        return False, "policy: " + policy_err + " - previous policies kept"
     if not new_models and CATALOG_MODELS:
         # load_catalog returns an empty table for a MISSING or empty
         # catalog file (its no-crash-at-startup design) - a reload that
@@ -280,6 +336,7 @@ def reload_config():
                        "missing or empty?) - previous config kept")
     ROUTES = new_routes
     EXACT, SHAPES = new_exact, new_shapes
+    POLICY = new_policy
     apply_catalog(new_models, new_keys, new_dr, new_df, new_ctx,
                   new_si, new_sp)
     return True, "%d rules + %d key shapes, %d models" % (
@@ -566,6 +623,15 @@ def resolve_key_env(env_name, dotenv):
 
 (CATALOG_MODELS, ROUTE_KEYS, DISCOVER_ROUTES, DISCOVER_FILTER,
  CATALOG_CTX, SUPP_IDS, SUPP_PATTERNS) = load_catalog()
+# R19: lane data policies load at startup; a corrupt file degrades to
+# EMPTY policies (every lane "unknown" — the fail-closed direction for
+# the privacy filter: flagged traffic goes nowhere until the operator
+# fixes the file). Named so the boot log shows why.
+POLICY, _policy_boot_err = load_policy()
+if _policy_boot_err:
+    print("redactproxy: policy load failed (%s) - lane policies empty,"
+          " the privacy filter will refuse flagged traffic"
+          % _policy_boot_err, flush=True)
 # Served for models with NO reported context anywhere. This is a FLOOR, not
 # a guess: it must be small enough that no real chat model in the fleet
 # serves less — overstating an unknown window builds sessions the upstream
@@ -623,6 +689,10 @@ EMERGENCY_KEEP_TAIL = 1
 # R18: usage parse skipped above this response size (accounting must not
 # tax the request path; the SSE scan is size-free).
 USAGE_PARSE_LIMIT = _env_int("REDACT_USAGE_PARSE_LIMIT", 1 << 20)
+# R19 (CGV plan Task 1.1): the privacy tier master switch. 1 (default) =
+# the X-FRS-Privacy client header is honored; 0 = the header is ignored
+# entirely (kill switch).
+PRIVACY_TIER = _env_int("REDACT_PRIVACY_TIER", 1)
 
 
 def _shape_subn(rx, rep, text):
@@ -1541,8 +1611,13 @@ def union_models_response():
             row["reasoning_efforts"] = entry["reasoning"]
         if entry.get("moderated") is not None:
             row["is_moderated"] = entry["moderated"]
-        if entry.get("trains") is not None:
-            row["may_train_on_prompts"] = entry["trains"]
+        trains = entry.get("trains")
+        if trains is None:
+            # R19: the lane-level policy fills the gap for entries with
+            # no per-model training data (discovered models).
+            trains = _lane_trains(route)
+        if trains is not None:
+            row["may_train_on_prompts"] = trains
         data.append(row)
     return json.dumps({"object": "list", "data": data}, ensure_ascii=False).encode()
 
@@ -1643,7 +1718,7 @@ def _fleet_sort_key(kv):
     return (is_supplementary(mid), mid.lower(), route.lower())
 
 
-def build_failover_chain(obj, hits):
+def build_failover_chain(obj, hits, privacy=False):
     """Failover chain. Returns (chain, primary_mid).
 
     Real models: primary + same-model mirrors on other lanes. NO model
@@ -1652,13 +1727,22 @@ def build_failover_chain(obj, hits):
     SERVED ctx (a stale pin on a mirror lane must not silently shrink
     the window).
 
+    R19 privacy tier: with privacy=True the chain keeps only lanes whose
+    published policy says no-training (policy.json, `_lane_trains`);
+    lanes with no published policy are excluded (fail-closed — an
+    unverified lane must not silently receive flagged traffic). A chain
+    emptied by the filter sets hits["privacy_no_lane"]; the caller
+    answers a named 502 instead of falling through to the default
+    upstream.
+
     Hopper pseudo-models (256K-hopper, 1M-hopper, loose-hopper) are the
     ONLY place model hopping exists: their chain is the fleet pool
     filtered by a ctx floor (the exact tier for the numbered hoppers,
     the request's own size for loose-hopper), excluding pruned models,
     supplementary entries and the hoppers themselves. Each hop may land
     on a different model — that is the hopper's documented price, chosen
-    by selecting the pseudo-model.
+    by selecting the pseudo-model. The privacy filter narrows the pool
+    the same way.
 
     A pruned primary yields ([], mid) — the caller answers a local 404.
     """
@@ -1676,24 +1760,40 @@ def build_failover_chain(obj, hits):
         floor = HOPPER_FLOORS.get(mid)   # None = loose: the request must fit
         need = max(floor or 0, _request_tokens(obj))
         fleet = sorted(_catalog_snapshot(), key=_fleet_sort_key)
+        dropped = 0
         for m2, (r2, u2) in fleet:
             if r2 == "hop" or m2 in PRUNED_ACTIVE or is_supplementary(m2):
                 continue
             if not u2:
                 continue
+            if privacy and _lane_trains(r2) is not False:
+                dropped += 1
+                continue
             if floor and _served_ctx(m2, u2) < floor:
                 continue
             chain.append((m2, r2, u2))
+        if privacy:
+            hits["privacy_filtered"] = hits.get("privacy_filtered", 0) + dropped
+            if not chain:
+                hits["privacy_no_lane"] = True
         hits["hopper_pool"] = len(chain)
         return chain, primary_mid
 
-    # real model: primary + same-model mirrors only
+    # real model: primary + same-model mirrors only. R19: the primary
+    # keeps its place only when its own lane passes the privacy filter.
+    if privacy and _lane_trains(route) is not False:
+        hits["privacy_no_lane"] = True
+        hits["privacy_filtered"] = hits.get("privacy_filtered", 0) + 1
+        return chain, primary_mid
     chain.append((mid, route, um))
 
     prim_ctx = _served_ctx(mid, um)
     fleet = sorted(_catalog_snapshot(), key=_fleet_sort_key)
     for m2, (r2, u2) in fleet:
         if m2 == mid or r2 == route or m2 in PRUNED_ACTIVE:
+            continue
+        if privacy and _lane_trains(r2) is not False:
+            hits["privacy_filtered"] = hits.get("privacy_filtered", 0) + 1
             continue
         if u2 == um and _served_ctx(m2, u2) >= prim_ctx:
             chain.append((m2, r2, u2))
@@ -1917,7 +2017,8 @@ def _outbound_headers(client_headers, route, mid):
             out.append(("User-Agent", "redactproxy/1.0"))
             continue
         if lk == "cookie" or lk.startswith("x-forwarded-") \
-                or lk in ("forwarded", "x-real-ip", "x-frs-canary"):
+                or lk in ("forwarded", "x-real-ip", "x-frs-canary",
+                          "x-frs-privacy"):
             continue
         if lk == "authorization":
             # the lane key wins whenever configured - an auth-less local client
@@ -2110,7 +2211,13 @@ class Handler(BaseHTTPRequestHandler):
         # failover chain: primary model, then same-model mirrors on other
         # lanes (see build_failover_chain). 400/413/422 never
         # fail over (payload bugs); 401/403/429/5xx/network do.
-        chain, primary_mid = build_failover_chain(obj, hits)
+        # R19: the privacy tier filters the chain to no-train lanes when
+        # the client flags the request (X-FRS-Privacy: 1) and the feature
+        # is enabled (REDACT_PRIVACY_TIER, default 1).
+        privacy_on = (PRIVACY_TIER
+                      and self.headers.get("X-FRS-Privacy") == "1")
+        chain, primary_mid = build_failover_chain(obj, hits,
+                                                  privacy=bool(privacy_on))
         if primary_mid is not None and primary_mid in PRUNED_ACTIVE:
             msg = json.dumps({"error": {"message":
                     "redactproxy: model '" + primary_mid + "' was auto-pruned"
@@ -2119,6 +2226,21 @@ class Handler(BaseHTTPRequestHandler):
                     "type": "redactproxy_pruned_model"}}, ensure_ascii=False).encode()
             self._relay(404, msg, {"Content-Type": "application/json"})
             audit("pruned:" + primary_mid, {"pruned": 1}, 0, 404)
+            return
+        if privacy_on and not chain:
+            # R19: the privacy filter emptied the chain — NEVER fall
+            # through to the default upstream (an unverified lane must
+            # not receive flagged traffic). A named 502 instead.
+            who = primary_mid if primary_mid else "this request"
+            msg = json.dumps({"error": {"message":
+                    "redactproxy: privacy tier — no no-train provider"
+                    " hosts '" + str(who) + "' (X-FRS-Privacy=1)."
+                    " Re-pick a model from /v1/models: rows carry"
+                    " may_train_on_prompts.",
+                    "type": "redactproxy_privacy_no_lane"}},
+                    ensure_ascii=False).encode()
+            self._relay(502, msg, {"Content-Type": "application/json"})
+            audit("privacy:" + str(primary_mid), hits, 0, 502)
             return
         if not chain:
             chain = [(None, upstream_base, None)]

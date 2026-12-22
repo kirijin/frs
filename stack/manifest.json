@@ -8,6 +8,7 @@
   "test_scrub.py",
   "test_token_economy.py",
   "test_ledger_pane.py",
+  "test_privacy_tier.py",
   "test_manifest.py"
  ],
  "runtime_files": [
@@ -28,12 +29,14 @@
   "test_scrub.py",
   "test_token_economy.py",
   "test_ledger_pane.py",
+  "test_privacy_tier.py",
   "test_manifest.py"
  ],
  "templates": [
   "catalog.json",
   "routes.json",
   "rules.json",
-  "key_shapes.json"
+  "key_shapes.json",
+  "policy.json"
  ]
 }

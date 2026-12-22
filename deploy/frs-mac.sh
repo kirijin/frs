@@ -135,7 +135,7 @@ done
 # install_carrier parity - staging over the live file left failing-gate
 # code live with no rollback)
 [ -f "$STAGE/stack/redactproxy.py" ] && cp -f "$STAGE/stack/redactproxy.py" "$ROOT/redactproxy.py.new"
-for f in catalog.json routes.json rules.json key_shapes.json; do
+for f in catalog.json routes.json rules.json key_shapes.json policy.json; do
   if [ -f "$STAGE/stack/templates/$f" ] && [ ! -f "$ROOT/$f" ]; then
     cp "$STAGE/stack/templates/$f" "$ROOT/$f"   # virgin-only: never clobber live configs
   elif [ ! -f "$ROOT/$f" ]; then
