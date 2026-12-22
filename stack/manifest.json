@@ -7,6 +7,7 @@
   "test_agents.py",
   "test_scrub.py",
   "test_token_economy.py",
+  "test_ledger_pane.py",
   "test_manifest.py"
  ],
  "runtime_files": [
@@ -16,7 +17,8 @@
   "agentic-probe.py",
   "agents.py",
   "gen_key_shapes.py",
-  "ctx-probe.py"
+  "ctx-probe.py",
+  "ledger_pane.py"
  ],
  "test_files": [
   "test_ordering.py",
@@ -25,6 +27,7 @@
   "test_agents.py",
   "test_scrub.py",
   "test_token_economy.py",
+  "test_ledger_pane.py",
   "test_manifest.py"
  ],
  "templates": [

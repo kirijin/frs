@@ -1687,6 +1687,14 @@ cmd_agentic() {
   exec python3 "$script" --all
 }
 
+cmd_stats() {
+  have python3 || die "python3 missing"
+  local script="$CARRIER_DIR/ledger_pane.py"
+  [ -f "$script" ] || script="$HOME/src/frs/stack/ledger_pane.py"
+  [ -f "$script" ] || die "ledger_pane.py not found (installed stack or ~/src/frs/stack)"
+  exec python3 "$script" "$@"
+}
+
 # ---------------------------------------------------------------- menu
 menu() {
   while true; do
@@ -1695,7 +1703,8 @@ menu() {
     printf ' %s1%s) install     %s5%s) health     %s9%s) agentic (probe)\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf ' %s2%s) info        %s6%s) keys       %s10%s) reinstall\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
     printf ' %s3%s) status      %s7%s) cookie     %s11%s) update\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
-    printf ' %s4%s) modify      %s8%s) uninstall %s q%s) quit\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf ' %s4%s) modify      %s8%s) uninstall %s12%s) stats/logs\n' "$C_B" "$C_X" "$C_B" "$C_X" "$C_B" "$C_X"
+    printf '                            %sq%s) quit\n' "$C_B" "$C_X"
     printf '\n%sselect a number · enter = install with defaults%s\n' "$C_DIM" "$C_X"
     printf 'Choice: '
     local ch; read -r ch 2>/dev/null </dev/tty || { say "(no tty — use: frs <command>)"; exit 0; }
@@ -1732,6 +1741,7 @@ menu() {
       9) cmd_agentic ;;
       10) cmd_reinstall --components carrier,opencode,gsb ;;
       11) cmd_update ;;
+      12) cmd_stats ;;
       q) exit 0 ;;
       "") cmd_install --components carrier,opencode,gsb ;;
     esac
@@ -1756,6 +1766,7 @@ case "$cmd" in
   check) cmd_check "$@" ;;
   update) cmd_update "$@" ;;
   agentic) cmd_agentic "$@" ;;
+  stats) cmd_stats "$@" ;;
   agents)
     AGPY=""
     for _c in "$CARRIER_DIR/agents.py" "$HOME/src/frs/stack/agents.py"; do
