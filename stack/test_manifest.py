@@ -39,11 +39,12 @@ tests = manifest["test_files"]
 templates = manifest["templates"]
 
 # M1: the canonical gate contract
-check("M1 nine gates in order",
+check("M1 ten gates in order",
       gates, ["test_ordering.py", "test_failover_guard.py",
               "test_compaction.py", "test_agents.py", "test_scrub.py",
               "test_token_economy.py", "test_ledger_pane.py",
-              "test_privacy_tier.py", "test_manifest.py"])
+              "test_privacy_tier.py", "test_peer_federation.py",
+              "test_manifest.py"])
 
 # M2: frsman consumes the manifest (mutation Demonstration: strip a file
 # from the manifest copy and run_gates must follow)
@@ -117,7 +118,8 @@ check("M6 runtime == canonical", runtime,
 check("M6 tests == canonical", tests,
       ["test_ordering.py", "test_failover_guard.py", "test_compaction.py",
        "test_agents.py", "test_scrub.py", "test_token_economy.py",
-       "test_ledger_pane.py", "test_privacy_tier.py", "test_manifest.py"])
+       "test_ledger_pane.py", "test_privacy_tier.py",
+       "test_peer_federation.py", "test_manifest.py"])
 
 # M5: the tree contains every listed file (the installed flat layout
 # keeps smoke.py under scripts/ - RT35: both locations count)

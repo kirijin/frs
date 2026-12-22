@@ -9,7 +9,7 @@ jobs:
         run: |
           bash -n frs install.sh deploy/deploy.sh
           shellcheck -S warning frs install.sh deploy/deploy.sh
-          python3 -m py_compile stack/redactproxy.py stack/smoke.py stack/frsman.py stack/gen_key_shapes.py stack/test_ordering.py stack/agentic-probe.py stack/ctx-probe.py stack/test_failover_guard.py stack/agents.py stack/test_agents.py stack/test_compaction.py stack/test_scrub.py stack/test_manifest.py stack/test_token_economy.py stack/ledger_pane.py stack/test_ledger_pane.py stack/test_privacy_tier.py
+          python3 -m py_compile stack/redactproxy.py stack/smoke.py stack/frsman.py stack/gen_key_shapes.py stack/test_ordering.py stack/agentic-probe.py stack/ctx-probe.py stack/test_failover_guard.py stack/agents.py stack/test_agents.py stack/test_compaction.py stack/test_scrub.py stack/test_manifest.py stack/test_token_economy.py stack/ledger_pane.py stack/test_ledger_pane.py stack/test_privacy_tier.py stack/test_peer_federation.py
       - name: fleet-order regression (against the repo checkout)
         run: REDSRC="$GITHUB_WORKSPACE/stack" python3 stack/test_ordering.py
       - name: failover ctx-guard regression (against the repo checkout)
@@ -26,5 +26,7 @@ jobs:
         run: REDSRC="$GITHUB_WORKSPACE/stack" python3 stack/test_ledger_pane.py
       - name: privacy-tier regression (against the repo checkout)
         run: REDSRC="$GITHUB_WORKSPACE/stack" python3 stack/test_privacy_tier.py
+      - name: peer-federation regression (against the repo checkout)
+        run: REDSRC="$GITHUB_WORKSPACE/stack" python3 stack/test_peer_federation.py
       - name: manifest drift-guard regression (against the repo checkout)
         run: REDSRC="$GITHUB_WORKSPACE/stack" python3 stack/test_manifest.py

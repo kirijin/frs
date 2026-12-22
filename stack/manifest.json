@@ -9,6 +9,7 @@
   "test_token_economy.py",
   "test_ledger_pane.py",
   "test_privacy_tier.py",
+  "test_peer_federation.py",
   "test_manifest.py"
  ],
  "runtime_files": [
@@ -30,6 +31,7 @@
   "test_token_economy.py",
   "test_ledger_pane.py",
   "test_privacy_tier.py",
+  "test_peer_federation.py",
   "test_manifest.py"
  ],
  "templates": [

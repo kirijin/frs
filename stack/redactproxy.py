@@ -119,6 +119,14 @@ KEYSHAPES_PATH = Path(os.environ.get("REDACT_KEY_SHAPES",
                                      RULES_PATH.parent / "key_shapes.json"))
 CANARIES_PATH = Path(os.environ.get("REDACT_CANARIES", HERE / "canaries.json"))
 POLICY_PATH = Path(os.environ.get("REDACT_POLICY", HERE / "policy.json"))
+# R20 (CGV plan V4 v1, annotation-only federation): a PEER carrier's
+# reach verdict dump, refreshed by an external timer (scp over the
+# existing SSH trust). Read-only for this carrier — peer verdicts
+# ANNOTATE the roster but never drive local serving decisions (the two
+# boxes' egress vantages differ; the measured 43% divergence includes
+# vantage-legitimate disagreement).
+PEER_REACH_PATH = Path(os.environ.get("REDACT_PEER_REACH",
+                                      HERE / "peer-reach.json"))
 
 
 # R19 (CGV plan Task 1.1): lane-level data policies — the provider's
@@ -197,6 +205,50 @@ def _privacy_passthrough_blocked(privacy_on, method, route_name):
     rule through the chain filter."""
     return bool(privacy_on and method == "POST"
                 and _lane_trains(route_name) is not False)
+
+
+# R20: the peer reach dump (annotation-only federation). Read lazily on
+# mtime change — the file refreshes externally (a timer scp); the
+# carrier never writes it and never lets it drive serving decisions.
+PEER_REACH = {}
+_PEER_MTIME = None
+
+
+def load_peer_reach():
+    """(dict, error) — same shape as reach.json. Fail-soft: corrupt or
+    absent -> ({}, None) — a broken peer dump must never cost the
+    carrier its own verdicts."""
+    if not PEER_REACH_PATH.exists():
+        return {}, None
+    try:
+        with open(PEER_REACH_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return {}, "not a dict"
+        return {k: v for k, v in raw.items()
+                if isinstance(v, dict) and "ts" in v}, None
+    except (OSError, ValueError) as e:
+        return {}, str(e)
+
+
+def _peer_entry(mid):
+    """The peer's verdict for mid when FRESH (2x the local TTL — the
+    peer dump refreshes hourly; stale peer data is worse than none).
+    Returns the entry dict or None. Reloads lazily on mtime change."""
+    global PEER_REACH, _PEER_MTIME
+    try:
+        mt = PEER_REACH_PATH.stat().st_mtime
+    except OSError:
+        return None
+    if mt != _PEER_MTIME:
+        PEER_REACH, _err = load_peer_reach()
+        _PEER_MTIME = mt
+    pv = PEER_REACH.get(mid)
+    if not isinstance(pv, dict):
+        return None
+    if time.time() - pv.get("ts", 0) > 2 * REACH_TTL:
+        return None
+    return pv
 AUDIT_PATH = Path(os.environ.get("REDACT_AUDIT", HERE / "redact_audit.jsonl"))
 # R18 (token economy): the day-keyed per-lane token rollup (the audit
 # ledger holds the per-request history; this is the today view).
@@ -1652,6 +1704,14 @@ def union_models_response():
                "last_checked": last_checked,
                "availability_age_s": avail_age,
                "context_length": ctx, "ctx_source": src}
+        # R20 (V4 v1, annotation-only): the peer carrier's fresh verdict
+        # surfaces to the picker — it never drives serving decisions.
+        pv = _peer_entry(mid)
+        if pv is not None:
+            row["peer_availability"] = ("ok" if pv.get("ok") is True else
+                                        "dead" if pv.get("ok") is False
+                                        else "unknown")
+            row["peer_age_s"] = int(time.time() - pv.get("ts", 0))
         if entry.get("max_out"):
             row["max_completion_tokens"] = entry["max_out"]
         if entry.get("modality_in"):

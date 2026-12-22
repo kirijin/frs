@@ -5,3 +5,5 @@ canaries.json
 .compact_runner.py
 .manifest-mutant/
 reach.json
+peer-reach.json
+.peer-fixtures/
