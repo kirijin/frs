@@ -124,6 +124,7 @@ frs 所用各服务商的剩余配额。
 ## 命令
 
     frs status | health          单元与集成；按通道冒烟测试
+    frs stats [--follow]         审计窗口摘要；--follow 实时跟随
     frs keys list|import         规范 env 密钥 (~/.config/frs/.env, 0600)
     frs cookie [--manual]        gemini-web 会话捕获
     frs check                    可更新性：以提交为准（绝不用标签）
@@ -135,6 +136,10 @@ Windows：同一表面位于堆栈文件夹中的 `frsman.py` 位置
 （status、health、check --json、update --force、uninstall）。macOS：当某个组件
 发生漂移时（无头模式下为标记文件），
 通知器每 6 小时触发一次原生通知。
+
+## 统计与日志
+
+`frs stats` 打印审计窗口的摘要：请求数、状态、failover 深度、脱敏计数、压缩节省、令牌用量和通道可用性。carrier 在 512 KB 时轮转账本，因此摘要会标明窗口范围，绝不冒充终生总量。`frs stats --follow` 实时跟随账本，并交错显示 carrier 的 journald 事件。审计行不含内容——只有计数、大小和哈希。菜单选项 12 打开同一摘要。
 
 ## 警告
 

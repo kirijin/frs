@@ -132,6 +132,7 @@ panel.
 ## Commands
 
     frs status | health          units and integrations; per-lane smoke suite
+    frs stats [--follow]         audit-window digest; --follow tails it live
     frs keys list|import         canonical env keys (~/.config/frs/.env, 0600)
     frs cookie [--manual]        gemini-web session capture
     frs check                    updateability, decided by commits (never tags)
@@ -143,6 +144,16 @@ Windows: the same surface lives in `frsman.py` in the stack folder
 (status, health, check --json, update --force, uninstall). macOS: a
 notifier fires a native notification every 6 hours when a component
 drifts (a marker file when headless).
+
+## Statistics and logs
+
+`frs stats` prints the digest of the audit window: requests, statuses,
+failover depth, redaction counts, compaction savings, token usage, and
+lane availability. The carrier rotates the ledger at 512 KB, so the
+digest states its window extent and never claims lifetime totals.
+`frs stats --follow` tails the ledger live and interleaves the carrier's
+journald events. The audit line carries no content — only counts, sizes,
+and hashes. Menu option 12 opens the same digest.
 
 ## Warnings
 
