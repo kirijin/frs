@@ -117,6 +117,51 @@ resp = json.loads(rp.union_models_response())
 rows = {r["id"].split(" [")[0]: r for r in resp["data"]}
 out["p3_null_entry_falls_back"] = rows.get("m-override", {}).get("may_train_on_prompts")
 
+# P9 (review F3/F10): the intent parser — variants, opt-outs, kill switch
+rp.PRIVACY_TIER = 1
+rp.DISCOVERED = {}
+rp.CATALOG_MODELS = {"m-groq": ("groq", "x")}
+class _H:
+    def __init__(self, d): self._d = d
+    def get(self, k, default=None): return self._d.get(k, default)
+out["p9_exact"] = rp._privacy_requested(_H({"X-FRS-Privacy": "1"}))
+out["p9_space"] = rp._privacy_requested(_H({"X-FRS-Privacy": " 1 "}))
+out["p9_true"] = rp._privacy_requested(_H({"X-FRS-Privacy": "true"}))
+out["p9_absent"] = rp._privacy_requested(_H({}))
+out["p9_zero"] = rp._privacy_requested(_H({"X-FRS-Privacy": "0"}))
+out["p9_false"] = rp._privacy_requested(_H({"X-FRS-Privacy": "false"}))
+saved_tier = rp.PRIVACY_TIER
+rp.PRIVACY_TIER = 0
+out["p9_killswitch"] = rp._privacy_requested(_H({"X-FRS-Privacy": "1"}))
+rp.PRIVACY_TIER = saved_tier
+
+# P10 (review F2): the passthrough lane guard — POST-only, lane-policy key
+out["p10_default_blocked"] = rp._privacy_passthrough_blocked(True, "POST", "default")
+out["p10_groq_allowed"] = rp._privacy_passthrough_blocked(True, "POST", "groq")
+out["p10_gemini_blocked"] = rp._privacy_passthrough_blocked(True, "POST", "gemini")
+out["p10_get_passes"] = rp._privacy_passthrough_blocked(True, "GET", "gemini")
+out["p10_off_passes"] = rp._privacy_passthrough_blocked(False, "POST", "gemini")
+
+# P11 (review F4): the filter honors the SAME merge the roster shows —
+# a per-entry False on a may-train lane SURVIVES, a per-entry True on a
+# no-train lane is filtered
+rp.PRIVACY_TIER = 1
+rp.POLICY = {"groq": {"trains": False}, "gemini": {"trains": True}}
+rp.DISCOVERED = {"m-gem": {"route": "gemini", "trains": False}}
+rp.CATALOG_MODELS = {
+    "m-groq": ("groq", "shared"),
+    "m-gem": ("gemini", "shared"),
+}
+hits = {}
+chain, primary = rp.build_failover_chain({"model": "m-gem"}, hits, privacy=True)
+out["p11_entry_false_survives"] = [c[0] for c in chain]
+rp.DISCOVERED = {"m-groq": {"route": "groq", "trains": True}}
+hits = {}
+chain, primary = rp.build_failover_chain({"model": "m-groq"}, hits, privacy=True)
+out["p11_entry_true_filtered"] = [c[0] for c in chain]
+out["p11_flag"] = hits.get("privacy_no_lane", False)
+rp.DISCOVERED = {}
+
 json.dump(out, sys.stdout)
 '''
 
@@ -199,10 +244,30 @@ check("P3 lane policy fills null entry", g["p3_lane_fill"], False)
 check("P3 lane policy fills (gemini)", g["p3_lane_fill_gem"], True)
 check("P3 per-entry overrides lane", g["p3_entry_overrides"], True)
 check("P3 null entry falls back to lane", g["p3_null_entry_falls_back"], False)
+# P9
+check("P9 exact 1", g["p9_exact"], True)
+check("P9 padded 1", g["p9_space"], True)
+check("P9 true word", g["p9_true"], True)
+check("P9 absent", g["p9_absent"], False)
+check("P9 explicit 0", g["p9_zero"], False)
+check("P9 explicit false", g["p9_false"], False)
+check("P9 kill switch", g["p9_killswitch"], False)
+# P10
+check("P10 default upstream blocked", g["p10_default_blocked"], True)
+check("P10 no-train lane allowed", g["p10_groq_allowed"], False)
+check("P10 train lane blocked", g["p10_gemini_blocked"], True)
+check("P10 GET passes", g["p10_get_passes"], False)
+check("P10 tier off passes", g["p10_off_passes"], False)
+# P11
+check("P11 entry False survives may-train lane", g["p11_entry_false_survives"],
+      ["m-gem", "m-groq"])
+check("P11 entry True filtered off no-train lane", g["p11_entry_true_filtered"],
+      [])
+check("P11 emptied chain flagged", g["p11_flag"], True)
 
 if fails:
     print("PRIVACY-TIER SUITE FAIL")
     for f in fails:
         print("  " + f)
     sys.exit(1)
-print("privacy-tier suite: all %s checks green" % 22)
+print("privacy-tier suite: all %s checks green" % 35)
