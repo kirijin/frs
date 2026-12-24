@@ -383,11 +383,17 @@ check("RT41 CR-frame unit semantics", r41.get("cr_frames"), True)
 import subprocess as _sp
 _root41 = pathlib.Path(_fixture_root)
 _alt = _root41 / "recall-alt"
+# the full run_case base (CI has no deployed dir to fall back into - a
+# var set omitted here survives on a dev box and ModuleNotFoundError's
+# the probe child on a runner; the same class as the fixture-root rule)
+_fx41 = _root41 / ".compact-fixtures"
 _env41 = dict(os.environ, REDSRC=str(_root41),
-              REDACT_CATALOG=str(_root41 / ".compact-fixtures" / "catalog.json"),
-              REDACT_ROUTES=str(_root41 / ".compact-fixtures" / "routes.json"),
-              REDACT_RULES=str(_root41 / ".compact-fixtures" / "rules.json"),
-              REDACT_DOTENV=str(_root41 / ".compact-fixtures" / "no.env"),
+              REDACT_CATALOG=str(_fx41 / "catalog.json"),
+              REDACT_ROUTES=str(_fx41 / "routes.json"),
+              REDACT_RULES=str(_fx41 / "rules.json"),
+              REDACT_DISCOVERED=str(_fx41 / "discovered.json"),
+              REDACT_PRUNE_STATE=str(_fx41 / "prune_state.json"),
+              REDACT_DOTENV=str(_fx41 / "no.env"),
               REDACT_RECALL_DIR=str(_alt),
               REDACT_LISTEN="127.0.0.1:8399",
               REDACT_UPSTREAM="https://upstream.invalid")
