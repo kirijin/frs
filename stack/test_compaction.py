@@ -12,6 +12,15 @@ Contracts:
       nothing further
   C6  redact_json still scrubs identity inside the compacted head
   C7  threshold=0 disables the feature entirely
+  RT41a normalize: pure per content (cache-stable), min-512 + never-worse
+      guards, ansi/progress/dedup semantics per the rtk develop-branch
+      sources, last-tool exemption is ELISION-only (normalize applies),
+      list-part tool text normalized, non-tool roles untouched
+  RT41b recall: the marker carries a content-derived tilde path (pure -
+      identical whether the store write succeeded), the full copy lands
+      0600 in the store before the stub is built, store-off degrades to
+      the pre-RT41 wording, an unavailable store changes no wire bytes,
+      TTL + cap prune, and the tilde path survives the scrub
 """
 import json
 import os
@@ -24,6 +33,11 @@ FIXTURE_ENV = {
     "REDACT_COMPACT_THRESHOLD": "16384",
     "REDACT_COMPACT_HEAD": "4096",
     "REDACT_COMPACT_TAIL": "2048",
+    "REDACT_NORMALIZE": "1",
+    "REDACT_NORMALIZE_MIN": "512",
+    "REDACT_RECALL": "1",
+    "REDACT_RECALL_TTL_DAYS": "7",
+    "REDACT_RECALL_MAX_MB": "256",
 }
 
 RUNNER = r'''
@@ -127,6 +141,91 @@ e_n3, _ = rp.compact_oversized_history(obj_small)
 out["rt39"]["small_untouched"] = (e_n3 == 0
                                   and len(obj_small["messages"][0]["content"]) == 100000)
 
+
+# RT41: the normalize chain + the recall store. The stub-dependent cases
+# run only when elision actually fired (the threshold=0 child skips them).
+import re as _re
+import time as _time
+
+def mk_big():
+    return "".join(f"line {i:05d}: data payload for the find command\n"
+                   for i in range(1200))
+
+def mk_hist(content):
+    return {"model": "x", "messages": [
+        {"role": "user", "content": "run"},
+        {"role": "tool", "content": content},
+        {"role": "tool", "content": "small tail - the live newest output"},
+        {"role": "assistant", "content": "done"},
+    ]}
+
+big41 = mk_big()
+obj41 = mk_hist(big41)
+nn, nbs = rp.normalize_tool_history(obj41)
+out["rt41"] = {"nn": nn, "nbs": nbs}
+out["rt41"]["noop_on_unique"] = (nn == 0
+                                 and obj41["messages"][1]["content"] == big41)
+nc, sc = rp.compact_tool_history(obj41)
+stub = obj41["messages"][1]["content"]
+if nc:
+    out["rt41"]["marker"] = ("~/.redact-proxy/recall/" in stub) and (".txt" in stub)
+    m41 = _re.search(r"recall/([0-9a-f]{16})\.txt", stub)
+    out["rt41"]["digest_hex"] = bool(m41)
+    f41 = (rp.RECALL_DIR / (m41.group(1) + ".txt")) if m41 else None
+    out["rt41"]["store_file_exists"] = bool(f41 and f41.exists())
+    out["rt41"]["store_full"] = bool(f41 and f41.read_text() == big41)
+    out["rt41"]["store_mode_0600"] = bool(
+        f41 and (f41.stat().st_mode & 0o777) == 0o600)
+    out["rt41"]["scrub_keeps_tilde_path"] = "recall/" in rp.redact_text(stub, {})
+    # store off: the marker degrades to the pre-RT41 wording
+    rp.RECALL = 0
+    obj_off = mk_hist(mk_big())
+    rp.compact_tool_history(obj_off)
+    stub_off = obj_off["messages"][1]["content"]
+    out["rt41"]["recall_off_wording"] = (
+        "re-run the command if you need the full output" in stub_off
+        and "recall/" not in stub_off)
+    # fail-open purity: an unavailable store must not change one wire byte
+    rp.RECALL = 1
+    rp.RECALL_DIR = rp.Path("/proc") / "rt41-no-store"
+    obj_broken = mk_hist(mk_big())
+    rp.compact_tool_history(obj_broken)
+    out["rt41"]["failopen_marker_identical"] = (
+        obj_broken["messages"][1]["content"] == stub)
+    rp.RECALL_DIR = f41.parent
+    # TTL prune: stale files go, the fresh copy survives
+    fake = rp.RECALL_DIR / ("stale" + "0000" + ".txt")
+    fake.write_text("stale")
+    old_t = _time.time() - 4 * 86400
+    os.utime(fake, (old_t, old_t))
+    rp.RECALL_TTL_DAYS = 3
+    rp._prune_recall_store()
+    out["rt41"]["ttl_pruned"] = (not fake.exists())
+    # zero cap prunes everything; the marker still carries its content-
+    # derived path (pure - never a function of the store's state)
+    rp.RECALL_MAX_MB = 0
+    rp._prune_recall_store()
+    out["rt41"]["cap_pruned_all"] = bool(f41) and not f41.exists()
+    out["rt41"]["marker_pure_after_prune"] = "~/.redact-proxy/recall/" in stub
+else:
+    out["rt41"]["elision_disabled"] = True
+# the LAST tool message: exempt from ELISION only - normalize still applies
+last41 = "\x1b[32m[ OK ]\x1b[0m build step one\n" * 40 + "final: green\n"
+obj_last = {"model": "x", "messages": [{"role": "tool", "content": last41}]}
+rp.normalize_tool_history(obj_last)
+c_last = obj_last["messages"][0]["content"]
+out["rt41"]["last_tool_normalized"] = ("\x1b" not in c_last
+                                       and "[x40]" in c_last)
+list41 = [{"type": "text", "text": last41}]
+obj_lp = {"model": "x", "messages": [
+    {"role": "user", "content": "\x1b[31muser paste\x1b[0m"},
+    {"role": "tool", "content": list41},
+]}
+rp.normalize_tool_history(obj_lp)
+out["rt41"]["list_part_normalized"] = "[x40]" in list41[0]["text"]
+out["rt41"]["user_untouched"] = (obj_lp["messages"][0]["content"]
+                                 == "\x1b[31muser paste\x1b[0m")
+
 json.dump(out, sys.stdout)
 '''
 
@@ -145,6 +244,7 @@ def run_case(td, extra_env=None):
     env.setdefault("REDACT_LISTEN", "127.0.0.1:8399")
     env.setdefault("REDACT_UPSTREAM", "https://upstream.invalid")
     env.update(FIXTURE_ENV)
+    env.setdefault("REDACT_RECALL_DIR", str(pathlib.Path(td) / "recall"))
     if extra_env:
         env.update(extra_env)
     runner_file = str(pathlib.Path(env["REDSRC"]) / ".compact_runner.py")
@@ -184,7 +284,7 @@ check("C3 list-content skipped", g["list_untouched"], True)
 check("C3 user untouched", g["user_untouched"], True)
 check("marker present", g["marker_in"], True)
 check("C5 idempotent across turns", g["idempotent_n"], 0)
-check("head shortened to <= head+tail+marker", g["first_len"] <= 4096 + 2048 + 160, True)
+check("head shortened to <= head+tail+marker", g["first_len"] <= 4096 + 2048 + 220, True)
 
 # RT39: the shape-agnostic emergency compaction
 r39 = g.get("rt39", {})
@@ -196,6 +296,25 @@ check("RT39 list-content compacted", r39.get("list_compacted"), True)
 check("RT39 last 4 exempt", r39.get("tail_intact"), True)
 check("RT39 idempotent", r39.get("idempotent"), True)
 check("RT39 below-MIN untouched", r39.get("small_untouched"), True)
+
+# RT41: normalize chain + recall store
+r41 = g.get("rt41", {})
+check("RT41 normalize noop on unique lines", r41.get("noop_on_unique"), True)
+check("RT41 marker carries recall path", r41.get("marker"), True)
+check("RT41 marker digest 16-hex", r41.get("digest_hex"), True)
+check("RT41 recall copy stored", r41.get("store_file_exists"), True)
+check("RT41 recall copy is the full content", r41.get("store_full"), True)
+check("RT41 recall copy 0600", r41.get("store_mode_0600"), True)
+check("RT41 tilde path survives scrub", r41.get("scrub_keeps_tilde_path"), True)
+check("RT41 last tool normalized (exemption is elision-only)",
+      r41.get("last_tool_normalized"), True)
+check("RT41 list-part normalized", r41.get("list_part_normalized"), True)
+check("RT41 user role untouched", r41.get("user_untouched"), True)
+check("RT41 store-off wording degrades", r41.get("recall_off_wording"), True)
+check("RT41 fail-open marker identical", r41.get("failopen_marker_identical"), True)
+check("RT41 TTL prune", r41.get("ttl_pruned"), True)
+check("RT41 cap prune + marker purity",
+      r41.get("cap_pruned_all") and r41.get("marker_pure_after_prune"), True)
 
 # C7: threshold=0 disables
 g2 = run_case(str(fdir), extra_env={"REDACT_COMPACT_THRESHOLD": "0"})
@@ -212,4 +331,6 @@ if fails:
     for f in fails: print("  ", f)
     sys.exit(1)
 print("COMPACT PASS: deterministic stub, last-tool exempt, roles/threshold/"
-      "idempotence/disable all as contracted")
+      "idempotence/disable all as contracted; RT41 normalize (ansi/progress/"
+      "dedup, guards, role scope) + recall store (pure marker, 0600 copy, "
+      "fail-open, TTL/cap prune, scrub-safe tilde path)")

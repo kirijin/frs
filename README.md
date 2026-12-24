@@ -236,6 +236,16 @@ ecosystem, with the borrowings named:
 
 The headroom-compaction layer is our own build, inspired by the
 [RTK](https://github.com/rtk-ai/rtk) line of token-reduction tools.
+RT41 reimplements the normalize half of rtk's proxy: every tool result
+gets an ansi-strip, progress-redraw collapse and adjacent-duplicate
+dedup pass before the 16k elision looks at it. Each stage is a pure
+function of the content, so a re-sent history normalizes to the same
+bytes every turn and the upstream prompt cache keeps hitting. Before
+any elision the full content lands in a local recall store
+(`~/.redact-proxy/recall/`, 0600, TTL- and size-capped), and the
+elision marker names the copy - nothing is dropped, recovery is a file
+read or the re-run. Every stage has a kill switch: `REDACT_NORMALIZE`,
+`REDACT_RECALL` and friends; a store failure changes no wire bytes.
 
 **Built with**
 

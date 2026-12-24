@@ -798,6 +798,26 @@ USAGE_PARSE_LIMIT = _env_int("REDACT_USAGE_PARSE_LIMIT", 1 << 20)
 # the X-FRS-Privacy client header is honored; 0 = the header is ignored
 # entirely (kill switch).
 PRIVACY_TIER = _env_int("REDACT_PRIVACY_TIER", 1)
+# RT41 (2026-12-24): the rtk-proxy normalize class, reimplemented for the
+# OpenAI wire. The chain (ansi -> progress -> dedup) strips bytes no reader
+# ever sees - escape sequences, transient CR-redraw frames, runs of
+# identical adjacent lines - from every tool result BEFORE the 16k elision
+# looks at it. Each stage is a pure function of the string's own content:
+# the same history normalizes to the same bytes every turn, so the upstream
+# prompt cache keeps hitting (the measured box runs 97.4% of prompt tokens
+# as cache-reads - determinism is the load-bearing property, the same
+# contract rtk enforces as error E010 at its proxy layer). RT41b: before
+# any elision the full content lands content-addressed in the recall store
+# (0600 files, TTL + size capped) and the marker names the tilde recall
+# path - nothing is dropped, recovery is a file read or the re-run. Every
+# knob is env-tunable; a store failure never changes wire bytes.
+NORMALIZE = _env_int("REDACT_NORMALIZE", 1)
+NORMALIZE_MIN = _env_int("REDACT_NORMALIZE_MIN", 512)
+RECALL = _env_int("REDACT_RECALL", 1)
+RECALL_TTL_DAYS = _env_int("REDACT_RECALL_TTL_DAYS", 7)
+RECALL_MAX_MB = _env_int("REDACT_RECALL_MAX_MB", 256)
+RECALL_DIR = Path(os.environ.get("REDACT_RECALL_DIR")
+                  or (Path(os.path.dirname(os.path.abspath(__file__))) / "recall"))
 
 
 def _shape_subn(rx, rep, text):
@@ -1735,6 +1755,207 @@ def union_models_response():
     return json.dumps({"object": "list", "data": data}, ensure_ascii=False).encode()
 
 
+# RT41a: the escape grammar of the normalize chain, compiled once. Every
+# alternative is a bounded run of explicit classes - no nested quantifiers,
+# so the RT20 quadratic class cannot arise on hostile text.
+_ANSI_RE = re.compile(
+    r"\x1b\[[0-9;:?]*[ -/]*[@-~]"          # CSI: ESC [ params, final byte
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC: ESC ] payload, BEL or ST
+    r"|\x1b[@-Z\\-_]"                      # the remaining 2-byte ESC escapes
+)
+
+
+def strip_ansi(text):
+    """RT41a: ANSI escape sequences out. A terminal renders none of these
+    bytes; the model never needed them. Pure; no-ESC fast path."""
+    if "\x1b" not in text:
+        return text
+    return _ANSI_RE.sub("", text)
+
+
+def collapse_progress(text):
+    """RT41a: CR-redraw frames collapse to the last non-empty segment per
+    line - what a terminal would have shown. CRLF becomes LF. Lossy by
+    design (rtk labels its own progress layer the same way): the
+    overwritten frames are gone; recovery is the recall copy or the
+    re-run. Pure; no-CR fast path."""
+    if "\r" not in text:
+        return text
+    had_nl = text.endswith("\n")
+    lines = text[:-1].split("\n") if had_nl else text.split("\n")
+    out = []
+    for line in lines:
+        if "\r" in line:
+            keep = ""
+            for seg in line.split("\r"):
+                if seg:
+                    keep = seg
+            out.append(keep)
+        else:
+            out.append(line)
+    return "\n".join(out) + ("\n" if had_nl else "")
+
+
+def dedup_lines(text):
+    """RT41a: runs of >=3 identical ADJACENT non-blank lines collapse to
+    the line plus an [xN] count marker - content kept once, exact count,
+    ordering kept (the rtk contract; cross-distance dedup would destroy
+    structure and is deliberately not done; blank runs exempt). Pure;
+    idempotent on its own output."""
+    if "\n" not in text:
+        return text
+    had_nl = text.endswith("\n")
+    lines = text[:-1].split("\n") if had_nl else text.split("\n")
+    out = []
+    i = 0
+    changed = False
+    while i < len(lines):
+        line = lines[i]
+        run = 1
+        while i + run < len(lines) and lines[i + run] == line:
+            run += 1
+        if run >= 3 and line.strip():
+            out.append(line)
+            out.append(f"[x{run}]")
+            changed = True
+        else:
+            out.extend(lines[i:i + run])
+        i += run
+    if not changed:
+        return text
+    return "\n".join(out) + ("\n" if had_nl else "")
+
+
+def normalize_tool_text(text):
+    """RT41a: the normalize chain (ansi -> progress -> dedup) with the rtk
+    guards: outputs under NORMALIZE_MIN are never touched, and a result
+    that is not strictly smaller loses to the original (never-worse).
+    Pure function of the content: the same text normalizes to the same
+    bytes on every turn, so upstream prompt caching keeps hitting."""
+    if NORMALIZE <= 0 or len(text) < NORMALIZE_MIN:
+        return text
+    out = dedup_lines(collapse_progress(strip_ansi(text)))
+    if len(out) < len(text):
+        return out
+    return text
+
+
+def normalize_tool_history(obj):
+    """RT41a: normalize every tool result (str content and list text
+    parts) in the request history. Non-tool roles stay untouched (the rtk
+    daemon refuses to transform assistant/tool_use parts for the same
+    reason). The LAST tool message is exempt from ELISION only - normalize
+    still applies to it. Pure per content. Returns (messages_normalized,
+    bytes_saved)."""
+    if NORMALIZE <= 0:
+        return 0, 0
+    msgs = obj.get("messages") if isinstance(obj, dict) else None
+    if not isinstance(msgs, list):
+        return 0, 0
+    n, saved = 0, 0
+    for m in msgs:
+        if not isinstance(m, dict) or m.get("role") != "tool":
+            continue
+        c = m.get("content")
+        if isinstance(c, str):
+            o = normalize_tool_text(c)
+            if o is not c:
+                m["content"] = o
+                n += 1
+                saved += len(c) - len(o)
+        elif isinstance(c, list):
+            for part in c:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    t = part["text"]
+                    o = normalize_tool_text(t)
+                    if o is not t:
+                        part["text"] = o
+                        n += 1
+                        saved += len(t) - len(o)
+    return n, saved
+
+
+def store_recall(text, digest):
+    """RT41b: best-effort content-addressed full copy before elision.
+    0600 file inside the deployed dir; pruned on write (TTL, then size
+    cap). Any failure returns False and changes nothing else - the elision
+    marker never depends on this success (fail-open, fail-proof)."""
+    try:
+        data = text.encode("utf-8", "surrogatepass")
+        RECALL_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = RECALL_DIR / (digest + ".txt")
+        if not path.exists():
+            tmp = RECALL_DIR / f"{digest}.{os.getpid()}.tmp"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.chmod(tmp, 0o600)
+            tmp.replace(path)
+            _prune_recall_store()
+        return True
+    except Exception:
+        return False
+
+
+def _prune_recall_store():
+    """Bound the recall store: drop files past the TTL, then oldest-first
+    until under the size cap. Best-effort; a prune failure costs nothing
+    (the store grows until the next successful write)."""
+    try:
+        cutoff = time.time() - max(0, RECALL_TTL_DAYS) * 86400
+        cap = max(0, RECALL_MAX_MB) * 1024 * 1024
+        entries = []
+        total = 0
+        for p in RECALL_DIR.iterdir():
+            if p.suffix != ".txt":
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if st.st_mtime < cutoff:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+                continue
+            entries.append((st.st_mtime, st.st_size, p))
+            total += st.st_size
+        if total > cap:
+            entries.sort()
+            for _mt, size, p in entries:
+                if total <= cap:
+                    break
+                try:
+                    p.unlink()
+                    total -= size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def _recall_clause(text):
+    """RT41b: the recovery clause of an elision marker. PURE: the digest
+    is a function of the content only - never of whether the store write
+    succeeded - so the marker (and the cached prefix it lives in) stays
+    byte-identical across turns even when the store degrades or is
+    disabled. The tilde path matches the house scrub (home paths ship as
+    ~) and resolves for any local agent. The call also writes the recall
+    copy, best-effort. With the store off, the clause degrades to the
+    pre-RT41 wording."""
+    if RECALL > 0:
+        digest = hashlib.sha256(
+            text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+        store_recall(text, digest)
+        return (f"full copy: ~/.redact-proxy/recall/{digest}.txt "
+                "(best-effort) or re-run the command")
+    return "re-run the command if you need the full output"
+
+
 def compact_tool_history(obj):
     """Deterministic head+tail compaction of large tool outputs in the
     request HISTORY (the RTK class, custom-tailored). The LAST tool message
@@ -1760,9 +1981,10 @@ def compact_tool_history(obj):
         skip = len(c) - COMPACT_HEAD - COMPACT_TAIL
         if skip <= 0:
             continue
+        clause = _recall_clause(c)
         m["content"] = (c[:COMPACT_HEAD]
                         + f"\n[... {skip} characters elided by deterministic compaction; "
-                          f"re-run the command if you need the full output ...]\n"
+                          f"{clause} ...]\n"
                         + c[-COMPACT_TAIL:])
         n_comp += 1
         saved += skip
@@ -1793,8 +2015,10 @@ def compact_oversized_history(obj):
         if isinstance(c, str) and len(c) > EMERGENCY_MIN:
             skip = len(c) - EMERGENCY_HEAD - EMERGENCY_TAIL
             if skip > 0:
+                clause = _recall_clause(c)
                 m["content"] = (c[:EMERGENCY_HEAD]
-                    + f"\n[... {skip} characters elided by emergency compaction (oversized request) ...]\n"
+                    + f"\n[... {skip} characters elided by emergency compaction (oversized request); "
+                      f"{clause} ...]\n"
                     + c[-EMERGENCY_TAIL:])
                 n += 1
                 saved += skip
@@ -1805,8 +2029,10 @@ def compact_oversized_history(obj):
                     t = part["text"]
                     skip = len(t) - EMERGENCY_HEAD - EMERGENCY_TAIL
                     if skip > 0:
+                        clause = _recall_clause(t)
                         part["text"] = (t[:EMERGENCY_HEAD]
-                            + f"\n[... {skip} characters elided by emergency compaction (oversized request) ...]\n"
+                            + f"\n[... {skip} characters elided by emergency compaction (oversized request); "
+                              f"{clause} ...]\n"
                             + t[-EMERGENCY_TAIL:])
                         n += 1
                         saved += skip
@@ -2276,6 +2502,10 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, UnicodeDecodeError):
                 obj = None
         if obj is not None:
+            n_norm, nb = normalize_tool_history(obj)
+            if n_norm:
+                hits["normalize_tool_outputs"] = hits.get("normalize_tool_outputs", 0) + n_norm
+                hits["normalize_bytes_saved"] = hits.get("normalize_bytes_saved", 0) + nb
             n_comp, saved = compact_tool_history(obj)
             if n_comp:
                 hits["compacted_tool_outputs"] = hits.get("compacted_tool_outputs", 0) + n_comp

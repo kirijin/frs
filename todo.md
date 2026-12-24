@@ -64,3 +64,18 @@ rewritten diff view — char-code verified correct); Q5/H5 generator
 docstring + dup; H1 canary registry to fixtures + gitignored; H2
 test_scrub committed; H3 ci.yml battery = the full five-suite gate.
 H4: 3+1 commits await push on the usual close.
+
+# 7. rtk-like token compaction RT41 — SHIPPED 2026-12-24
+
+Research: ~/notes/research/frs-rtk-compaction-2026-12-24.md (companion to
+frs-token-economy-2026-12-22.md; rtk develop-branch sources verified).
+RT41a normalize (the rtk-proxy chain): ansi strip + CR-redraw collapse +
+adjacent-dup dedup on every tool result, pure per content (cache-stable,
+the 97.4% cache-read economy), min-512 + never-worse guards, kill switch.
+RT41b recall store: full content-addressed copy (0600, TTL + size capped)
+before any elision; the marker carries a content-derived tilde path - pure,
+fail-open, scrub-safe. Demonstrated live: one 22.7KB ANSI-duped tool output
+shed 25,166 bytes to normalize alone (elision never fired); a real 2MB
+request elided 53KB into the recall store. Gates 10/10 PASS, deployed
+byte-parity, service green. Knobs: REDACT_NORMALIZE, REDACT_NORMALIZE_MIN,
+REDACT_RECALL, REDACT_RECALL_TTL_DAYS, REDACT_RECALL_MAX_MB.
