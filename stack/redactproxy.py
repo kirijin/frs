@@ -1885,7 +1885,11 @@ def store_recall(text, digest):
         RECALL_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = RECALL_DIR / (digest + ".txt")
         if not path.exists():
-            tmp = RECALL_DIR / f"{digest}.{os.getpid()}.tmp"
+            # thread-unique: two carrier threads storing the same content
+            # (same digest, same PID) must not share the tmp path - a
+            # truncating open would punch zero holes into the other's write
+            # and publish a corrupt copy (measured: 104/320 race rounds).
+            tmp = RECALL_DIR / f"{digest}.{os.getpid()}.{threading.get_ident()}.tmp"
             with open(tmp, "wb") as f:
                 f.write(data)
             os.chmod(tmp, 0o600)

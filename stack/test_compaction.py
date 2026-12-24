@@ -146,6 +146,7 @@ out["rt39"]["small_untouched"] = (e_n3 == 0
 # run only when elision actually fired (the threshold=0 child skips them).
 import re as _re
 import time as _time
+import threading as _threading
 
 def mk_big():
     return "".join(f"line {i:05d}: data payload for the find command\n"
@@ -209,6 +210,42 @@ if nc:
     out["rt41"]["marker_pure_after_prune"] = "~/.redact-proxy/recall/" in stub
 else:
     out["rt41"]["elision_disabled"] = True
+# RT41b regression: concurrent identical-content stores never publish a
+# corrupt copy (thread-unique tmp names; cold-clear each round to force the
+# exists() race window that measured 104/320 corrupt reads pre-fix)
+import hashlib as _hashlib
+# the cap-prune case left RECALL_MAX_MB=0 - restore a sane store before the
+# concurrency case or every store deletes its own file mid-test
+rp.RECALL_MAX_MB = 256
+_conc = "".join(f"row {i:06d}: {'z' * 80}\n" for i in range(3000))
+_conc_d = _hashlib.sha256(_conc.encode()).hexdigest()[:16]
+_conc_t = rp.RECALL_DIR / (_conc_d + ".txt")
+_bad = [0]
+_barrier = _threading.Barrier(4)
+_barrier2 = _threading.Barrier(4)
+
+def _conc_worker():
+    for _rnd in range(15):
+        if _conc_t.exists():
+            try:
+                _conc_t.unlink()
+            except FileNotFoundError:
+                pass
+        _barrier.wait()
+        rp.store_recall(_conc, _conc_d)
+        try:
+            if _conc_t.read_bytes() != _conc.encode("utf-8"):
+                _bad[0] += 1
+        except FileNotFoundError:
+            _bad[0] += 1
+        _barrier2.wait()   # no thread starts the next round (and its unlink)
+                           # while a slower thread is still reading this round's
+                           # copy - the read race is the harness's, not the code's
+
+_threads = [_threading.Thread(target=_conc_worker) for _ in range(4)]
+[t.start() for t in _threads]
+[t.join() for t in _threads]
+out["rt41"]["concurrent_stores_clean"] = _bad[0] == 0
 # the LAST tool message: exempt from ELISION only - normalize still applies
 last41 = "\x1b[32m[ OK ]\x1b[0m build step one\n" * 40 + "final: green\n"
 obj_last = {"model": "x", "messages": [{"role": "tool", "content": last41}]}
@@ -225,6 +262,24 @@ rp.normalize_tool_history(obj_lp)
 out["rt41"]["list_part_normalized"] = "[x40]" in list41[0]["text"]
 out["rt41"]["user_untouched"] = (obj_lp["messages"][0]["content"]
                                  == "\x1b[31muser paste\x1b[0m")
+# unit discriminators (each kills a specific mutant class):
+# dedup: a run of 2 must stay untouched (kills run>=2), blank runs exempt
+out["rt41"]["dedup_pair_untouched"] = (
+    rp.dedup_lines("same\nsame\nother\n") == "same\nsame\nother\n")
+out["rt41"]["dedup_blanks_exempt"] = (
+    rp.dedup_lines("a\n\n\n\n\nb\n") == "a\n\n\n\n\nb\n")
+# min-size guard: a 14-byte ANSI string under NORMALIZE_MIN stays untouched
+# (kills an inverted guard); never-worse identity (kills < -> <=)
+_short = "\x1b[31mred\x1b[0m"
+out["rt41"]["min_size_guard"] = rp.normalize_tool_text(_short) is _short
+_uniq = "".join(f"line {i}\n" for i in range(200))
+out["rt41"]["never_worse_identity"] = rp.normalize_tool_text(_uniq) is _uniq
+out["rt41"]["ansi_stripped_basic"] = (
+    rp.strip_ansi("\x1b[32mok\x1b[0m done") == "ok done"
+    and rp.strip_ansi("plain") == "plain" and rp.strip_ansi("") == "")
+out["rt41"]["cr_frames"] = (
+    rp.collapse_progress("D 0%\rD 100%\rDone\n") == "Done\n"
+    and rp.collapse_progress("a\r\nb\r\n") == "a\nb\n")
 
 json.dump(out, sys.stdout)
 '''
@@ -244,7 +299,9 @@ def run_case(td, extra_env=None):
     env.setdefault("REDACT_LISTEN", "127.0.0.1:8399")
     env.setdefault("REDACT_UPSTREAM", "https://upstream.invalid")
     env.update(FIXTURE_ENV)
-    env.setdefault("REDACT_RECALL_DIR", str(pathlib.Path(td) / "recall"))
+    # hard-assign (not setdefault): a leaked parent REDACT_RECALL_DIR must
+    # not override the fixture store; extra_env below still wins
+    env["REDACT_RECALL_DIR"] = str(pathlib.Path(td) / "recall")
     if extra_env:
         env.update(extra_env)
     runner_file = str(pathlib.Path(env["REDSRC"]) / ".compact_runner.py")
@@ -313,6 +370,34 @@ check("RT41 user role untouched", r41.get("user_untouched"), True)
 check("RT41 store-off wording degrades", r41.get("recall_off_wording"), True)
 check("RT41 fail-open marker identical", r41.get("failopen_marker_identical"), True)
 check("RT41 TTL prune", r41.get("ttl_pruned"), True)
+check("RT41 concurrent stores clean", r41.get("concurrent_stores_clean"), True)
+check("RT41 dedup pair untouched (run>=3)", r41.get("dedup_pair_untouched"), True)
+check("RT41 dedup blank runs exempt", r41.get("dedup_blanks_exempt"), True)
+check("RT41 min-size guard", r41.get("min_size_guard"), True)
+check("RT41 never-worse identity", r41.get("never_worse_identity"), True)
+check("RT41 ansi unit semantics", r41.get("ansi_stripped_basic"), True)
+check("RT41 CR-frame unit semantics", r41.get("cr_frames"), True)
+# Q1 pin: the run_case override path still works (extra_env wins). The
+# probe child imports the module from the STAGED tree (hermetic - never
+# the deployed copy) with the same fixture configs the main child uses.
+import subprocess as _sp
+_root41 = pathlib.Path(_fixture_root)
+_alt = _root41 / "recall-alt"
+_env41 = dict(os.environ, REDSRC=str(_root41),
+              REDACT_CATALOG=str(_root41 / ".compact-fixtures" / "catalog.json"),
+              REDACT_ROUTES=str(_root41 / ".compact-fixtures" / "routes.json"),
+              REDACT_RULES=str(_root41 / ".compact-fixtures" / "rules.json"),
+              REDACT_DOTENV=str(_root41 / ".compact-fixtures" / "no.env"),
+              REDACT_RECALL_DIR=str(_alt),
+              REDACT_LISTEN="127.0.0.1:8399",
+              REDACT_UPSTREAM="https://upstream.invalid")
+_r41 = _sp.run([sys.executable, "-c",
+                "import redactproxy as rp;"
+                "print(rp.RECALL_DIR.name, rp.RECALL_DIR.parent.name)"],
+               capture_output=True, text=True, env=_env41)
+check("RT41 recall-dir override honored",
+      _r41.stdout.strip().split()[-2:] == ["recall-alt", _root41.name]
+      if _r41.returncode == 0 else False, True)
 check("RT41 cap prune + marker purity",
       r41.get("cap_pruned_all") and r41.get("marker_pure_after_prune"), True)
 
