@@ -397,7 +397,11 @@ _env41 = dict(os.environ, REDSRC=str(_root41),
               REDACT_RECALL_DIR=str(_alt),
               REDACT_LISTEN="127.0.0.1:8399",
               REDACT_UPSTREAM="https://upstream.invalid")
+# the child mirrors run_case's import shape: sys.path.insert from REDSRC
+# first - a bare import resolves against the CWD, which is the workspace
+# root on a runner (not the stack dir it is locally)
 _r41 = _sp.run([sys.executable, "-c",
+                "import os,sys;sys.path.insert(0,os.environ['REDSRC']);"
                 "import redactproxy as rp;"
                 "print(rp.RECALL_DIR.name, rp.RECALL_DIR.parent.name)"],
                capture_output=True, text=True, env=_env41)
